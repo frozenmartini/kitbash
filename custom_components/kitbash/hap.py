@@ -167,7 +167,6 @@ def async_show_setup_message(
     Add Accessory, "More options…", pick the accessory, then enter the code.
     """
     pin = pincode.decode()
-    _LOGGER.info("Kitbash accessory %s is unpaired; setup code %s", name, pin)
     message = (
         f"**{name}** is ready to pair. In the Home app choose Add Accessory, "
         "then *More options…*, select it from the list and enter this code:\n"
