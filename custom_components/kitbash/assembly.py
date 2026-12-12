@@ -2,31 +2,59 @@
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
+    BAREBONES_OUTLET_KEYS,
+    CONF_CONTACT,
+    CONF_COOLING,
     CONF_DIRECTION,
+    CONF_HEATING,
+    CONF_LEVELS,
     CONF_LIGHT,
     CONF_MODE,
+    CONF_MODE_SELECTS,
     CONF_OSCILLATE,
     CONF_POWER,
+    CONF_READING,
+    CONF_SETPOINT,
     CONF_SPEED,
+    CONF_TARGET,
     CONF_TEMPERATURE,
+    CONF_THERMOSTAT,
     CONF_VALUE_MAPPINGS,
+    EXTENDED_FIELDS,
+    EXTENDED_NATIVE_DOMAINS,
+    KIND_BAREBONES,
     KIND_CEILING_FAN,
+    KIND_CONTACT_SENSOR,
     KIND_FAN,
+    KIND_LIGHT,
+    KIND_OUTLET,
+    KIND_SWITCH,
+    KIND_TEMPERATURE_SENSOR,
+    KIND_THERMOSTAT,
 )
 from .controls import SCALAR_DOMAINS
-from .model import (
-    FAN_DIRECTION,
-    FAN_OSCILLATE,
-    FAN_PRESET_MODE,
-    FAN_SET_SPEED,
+# The matching kernel lives in engine/matching.py; every name stays importable from here.
+from .engine.matching import (  # noqa: F401
+    ROLE_ALIASES,
+    ROLE_WORDS,
+    EntityDescription,
+    Match,
+    accepted,
+    match_entity,
+    ranked_matches,
+    role_for,
 )
 
 ENTITY_FIELDS = {
+    **EXTENDED_FIELDS,
+    KIND_SWITCH: (CONF_POWER,),
+    KIND_OUTLET: (CONF_POWER,),
+    KIND_LIGHT: (CONF_LIGHT,),
+    KIND_TEMPERATURE_SENSOR: (CONF_TEMPERATURE,),
+    KIND_CONTACT_SENSOR: (CONF_CONTACT,),
     KIND_FAN: (
         CONF_POWER,
         CONF_SPEED,
@@ -44,235 +72,74 @@ ENTITY_FIELDS = {
         CONF_TEMPERATURE,
         CONF_LIGHT,
     ),
+    KIND_BAREBONES: (*BAREBONES_OUTLET_KEYS, CONF_TARGET, CONF_READING),
+    # Auto's level number ("levels") and the other mode selects a mode spec names ("mode_selects"),
+    # described so the model validates them and recovery binds them. Found by the inventory, never by name
+    # matching.
+    KIND_THERMOSTAT: (*EXTENDED_FIELDS[KIND_THERMOSTAT], CONF_LEVELS, CONF_MODE_SELECTS),
 }
-ROLE_WORDS = {
-    "power": ("power", "on off"),
-    "speed": ("speed",),
-    "direction": ("direction", "reverse"),
-    "oscillate": ("oscillate", "oscillation", "swing"),
-    "mode": ("mode", "preset"),
-    "temperature": ("temperature", "air temp", "room temp"),
-    "setpoint": (
-        "set temperature",
-        "target temperature",
-        "setpoint",
-        "target setpoint",
-    ),
-    "heating": ("heating", "heat setpoint", "lower setpoint"),
-    "cooling": ("cooling", "cool setpoint", "upper setpoint"),
-    "outlet": ("outlet", "socket", "zone", "valve"),
-    "lock": ("lock",),
-    "contact": ("door", "contact", "window"),
-    "light": ("light", "brightness", "lamp"),
-    "cover": ("cover", "blind", "shade", "curtain", "position"),
-    "thermostat": ("thermostat",),
-    "hvac_mode": ("thermostat mode", "hvac mode"),
-    "humidity": ("humidity",),
-    "humidity_target": ("target humidity", "humidity target", "humidity setpoint"),
-    "mute": ("mute",), "volume": ("volume",),
-    "input": ("input", "source"), "remote": ("remote",),
-}
-
-
-def role_for(key: str, kind: str | None = None) -> str:
-    return key
-
-
-@dataclass(frozen=True)
-class EntityDescription:
-    entity_id: str
-    name: str
-    original_name: str = ""
-    attributes: dict[str, Any] = field(default_factory=dict)
-    device_id: str | None = None
-    disabled: bool = False
-    category: str | None = None
-
-    @property
-    def domain(self) -> str:
-        return self.entity_id.split(".", 1)[0]
-
-
-@dataclass(frozen=True)
-class Match:
-    entity_id: str
-    score: int
-    reason: str
-
-
-def match_entity(entity: EntityDescription, role: str) -> Match:
-    attrs = entity.attributes
-    hint = attrs.get("wwa_feature") or {}
-    if not isinstance(hint, dict):
-        hint = {}
-    feature_type = str(hint.get("type") or "").rsplit(".", 1)[-1].casefold()
-    writable = role not in ("temperature", "contact", "humidity")
-    if (
-        entity.disabled
-        or entity.category == "diagnostic"
-        or (writable and hint.get("writable") is False)
-    ):
-        return Match(entity.entity_id, 0, "Not suggested for this control")
-    domain = entity.domain
-    labels = tuple(re.sub(r"\s+", " ", re.sub(r"[_\-.]+", " ", str(label))).casefold().strip()
-                   for label in (hint.get("label") or "", entity.original_name, entity.name))
-    names = " ".join(labels)
-    if role == "oscillate" and (
-        hint.get("role") == "oscillation_angle"
-        or "angle" in names
-        or (
-            feature_type in ("range", "rangecontroller")
-            and hint.get("role") != "oscillate"
-        )
-    ):
-        return Match(entity.entity_id, 0, "Oscillation angle has no implied off value")
-    if role == "speed" and (
-        hint.get("ordered") is False
-        or (
-            feature_type in ("mode", "modecontroller")
-            and hint.get("ordered") is not True
-        )
-    ):
-        return Match(entity.entity_id, 0, "Mode options have no confirmed speed order")
-    if (
-        role == "temperature"
-        and feature_type in ("thermostat", "thermostatcontroller")
-        and hint.get("role") != "temperature"
-    ):
-        return Match(
-            entity.entity_id,
-            0,
-            "Thermostat feature does not identify a temperature reading",
-        )
-    allowed = {
-        "power": ("fan", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "speed": ("fan", *SCALAR_DOMAINS),
-        "direction": ("fan", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "oscillate": ("fan", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "mode": ("fan", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "temperature": ("sensor", *SCALAR_DOMAINS),
-        "contact": ("binary_sensor", "sensor", "input_boolean", *SCALAR_DOMAINS),
-        "lock": ("lock", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "light": ("light", *SCALAR_DOMAINS),
-        "cover": ("cover", *SCALAR_DOMAINS),
-        "thermostat": ("climate", "water_heater", *SCALAR_DOMAINS),
-        "outlet": ("switch", "input_boolean", *SCALAR_DOMAINS),
-        "child_lock": ("switch", "input_boolean", *SCALAR_DOMAINS),
-        "hvac_mode": ("climate", *SCALAR_DOMAINS),
-        "humidity": ("sensor", "climate", "humidifier", *SCALAR_DOMAINS),
-        "humidity_target": ("humidifier", *SCALAR_DOMAINS),
-        "mute": ("media_player", "switch", "input_boolean", *SCALAR_DOMAINS),
-        "volume": ("media_player", *SCALAR_DOMAINS),
-        "input": ("media_player", *SCALAR_DOMAINS),
-        "remote": ("remote", *SCALAR_DOMAINS),
-    }.get(role, SCALAR_DOMAINS)
-    if domain not in allowed:
-        return Match(entity.entity_id, 0, "Choose manually if appropriate")
-    feature_role = hint.get("role")
-    if feature_type in ("thermostat", "thermostatcontroller") and feature_role in (
-        None,
-        "setpoint",
-    ):
-        # Alexa keeps the parent feature key/role for each split setpoint.
-        # The property identifies the actual heating or cooling threshold.
-        feature_role = {
-            "targetSetpoint": "setpoint",
-            "lowerSetpoint": "heating",
-            "upperSetpoint": "cooling",
-            "thermostatMode": "hvac_mode",
-        }.get(hint.get("property"), feature_role)
-    if feature_type in ("thermostat", "thermostatcontroller") and hint.get("property") == "thermostatMode":
-        feature_role = "hvac_mode"
-    if not feature_role:
-        feature_role = {
-            "power": "power",
-            "powercontroller": "power",
-            "lockcontroller": "lock",
-            "temperaturesensor": "temperature",
-            "contactsensor": "contact",
-            "contact": "contact",
-        }.get(feature_type)
-    if feature_role == role:
-        return Match(entity.entity_id, 120, "Integration feature metadata")
-    if feature_role and feature_role != role:
-        return Match(entity.entity_id, 10, "Integration describes another feature")
-    native = {"power": "fan", "lock": "lock", "cover": "cover", "light": "light"}
-    if domain == native.get(role):
-        return Match(entity.entity_id, 110, f"Native {domain} control")
-    if role == "thermostat" and domain in ("climate", "water_heater"):
-        return Match(entity.entity_id, 110, "Native thermostat capabilities")
-    features = int(attrs.get("supported_features") or 0)
-    bit = {
-        "speed": FAN_SET_SPEED,
-        "direction": FAN_DIRECTION,
-        "oscillate": FAN_OSCILLATE,
-        "mode": FAN_PRESET_MODE,
-    }.get(role, 0)
-    if domain == "fan" and bit and features & bit:
-        return Match(entity.entity_id, 110, "Fan supports this feature")
-    if (
-        role == "temperature"
-        and attrs.get("device_class") == "temperature"
-        and domain == "sensor"
-    ):
-        return Match(entity.entity_id, 105, "Temperature device class")
-    if role == "contact" and attrs.get("device_class") in (
-        "door",
-        "window",
-        "opening",
-        "garage_door",
-    ):
-        return Match(entity.entity_id, 105, "Door/window contact device class")
-    if role == "temperature" and any(
-        word in names for word in ("setpoint", "set temperature", "target", "threshold")
-    ):
-        return Match(entity.entity_id, 0, "Target rather than a temperature reading")
-    if role == "mode":
-        # Some integrations expose Auto/Manual as a toggle named just Auto.
-        # Match the feature label, not arbitrary uses of 'auto' (auto lock,
-        # auto shutoff, etc.). Explicit integration roles already won above.
-        if domain in ("switch", "input_boolean", *SCALAR_DOMAINS) and any(re.fullmatch(r"(?:fan )?(?:auto|automatic)(?: mode)?", label)
-               or re.search(r"\bfan (?:auto|automatic)(?: mode)?$", label)
-               or re.fullmatch(r"(?:auto|automatic)(?:\s*/\s*| )manual", label) for label in labels):
-            return Match(entity.entity_id, 85, "Auto/Manual control name")
-        if domain == "select":
-            options = {str(option).strip().casefold() for option in attrs.get("options") or ()}
-            if len(options) == 2 and options & {"auto", "automatic"} and options & {"manual", "normal"}:
-                return Match(entity.entity_id, 85, "Select offers Auto and Manual")
-    if role == "child_lock":
-        words = ("child lock", "control lock", "keypad lock")
-    else:
-        words = ROLE_WORDS.get(role, ())
-    if any(re.search(r"\b" + re.escape(word) + r"\b", names) for word in words):
-        return Match(entity.entity_id, 85, "Feature name matches this part")
-    return Match(entity.entity_id, 10, "Available for manual selection")
-
-
-def ranked_matches(entities: list[EntityDescription], role: str) -> list[Match]:
-    return sorted(
-        (match_entity(e, role) for e in entities), key=lambda m: (-m.score, m.entity_id)
-    )
+MULTIPLE_FIELDS = (CONF_MODE_SELECTS,)
+# Keys the Thermostat's inventory fills; suggest_parts and the old device form leave them alone.
+INVENTORY_FIELDS = (CONF_LEVELS, CONF_MODE_SELECTS)
 
 
 def suggest_parts(
     kind: str, entities: list[EntityDescription]
 ) -> tuple[dict[str, Any], dict[str, str]]:
     suggested, reasons = {}, {}
+    outlets = [m for m in ranked_matches(entities, "outlet") if m.score >= 80]
     for key in ENTITY_FIELDS[kind]:
+        if key in INVENTORY_FIELDS:
+            continue
+        if key in BAREBONES_OUTLET_KEYS:
+            index = BAREBONES_OUTLET_KEYS.index(key)
+            if index < len(outlets):
+                suggested[key] = outlets[index].entity_id
+                reasons[key] = outlets[index].reason
+            continue
         candidates = entities
-        ranked = ranked_matches(candidates, role_for(key, kind))
-        if (
-            ranked
-            and ranked[0].score >= 80
-            and (len(ranked) == 1 or ranked[0].score - ranked[1].score >= 10)
-        ):
-            suggested[key] = ranked[0].entity_id
-            reasons[key] = ranked[0].reason
+        if kind in EXTENDED_FIELDS:
+            allowed = (*EXTENDED_NATIVE_DOMAINS[kind][key], *SCALAR_DOMAINS)
+            candidates = [entity for entity in entities if entity.domain in allowed]
+        ranked = ranked_matches(candidates, role_for(key))
+        if kind in EXTENDED_FIELDS:
+            # Native composite entities can fill their own characteristics.
+            # Preserve ties and metadata exclusions instead of choosing by order.
+            native = []
+            for entity, match in zip(sorted(candidates, key=lambda entity: entity.entity_id),
+                                     sorted(ranked, key=lambda match: match.entity_id), strict=True):
+                score = 0
+                if not entity.disabled and entity.category != "diagnostic" and match.reason != "Not suggested for this control":
+                    attrs = entity.attributes
+                    if key == "humidity" and entity.domain == "sensor" and attrs.get("device_class") == "humidity":
+                        score = 105
+                native.append(Match(match.entity_id, score, "Native profile capability") if score > match.score else match)
+            ranked = sorted(native, key=lambda match: (-match.score, match.entity_id))
+        if match := accepted(ranked):
+            suggested[key] = match.entity_id
+            reasons[key] = match.reason
+    if kind == KIND_THERMOSTAT and suggested.get(CONF_THERMOSTAT):
+        for key in ("hvac_mode", CONF_TEMPERATURE, CONF_SETPOINT, CONF_HEATING, CONF_COOLING, "humidity", "humidity_target"):
+            suggested.pop(key, None)
+            reasons.pop(key, None)
     return suggested, reasons
 
 
 def suggest_kind(entities: list[EntityDescription]) -> str | None:
     domains = {e.domain for e in entities if not e.disabled}
+    if domains & {"climate", "water_heater"}:
+        return KIND_THERMOSTAT
+    for entity in entities:
+        hint = entity.attributes.get("wwa_feature")
+        if (
+            isinstance(hint, dict)
+            and not entity.disabled
+            and entity.category != "diagnostic"
+            and hint.get("writable") is True
+            and str(hint.get("type") or "").rsplit(".", 1)[-1].casefold()
+            in ("thermostat", "thermostatcontroller")
+        ):
+            return KIND_THERMOSTAT
     fan = "fan" in domains or any(
         match_entity(e, "speed").score >= 80 for e in entities
     )
@@ -289,7 +156,10 @@ def part_bindings(kind: str, options: dict[str, Any]) -> dict[str, str]:
     bindings = {}
     for key in ENTITY_FIELDS[kind]:
         value = options.get(key)
-        if value:
+        if key in MULTIPLE_FIELDS:
+            for entity_id in value or []:
+                bindings[f"{key}:{entity_id}"] = entity_id
+        elif value:
             bindings[key] = value
     return bindings
 

@@ -7,8 +7,10 @@ the accessory in the Home app, built from raw entities that already exist.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-import json
+from copy import deepcopy
+from dataclasses import dataclass
+from types import SimpleNamespace
+import importlib
 import logging
 import os
 import socket
@@ -16,7 +18,7 @@ import socket
 from homeassistant.components import network, zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
@@ -26,72 +28,82 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import STORAGE_DIR
 
 from .const import (
-    CONF_AUTO_PRESET,
     CONF_DEV_MODE,
-    CONF_DIRECTION,
+    CONF_OUTPUT,
     DATA_DEV_MODE,
-    CONF_DIRECTION_REVERSED,
-    CONF_NAMED_SPEEDS,
-    CONF_FAN,
     CONF_KIND,
-    CONF_LIGHT,
-    CONF_MANUAL_PRESET,
-    CONF_MODE,
-    CONF_OSCILLATE,
     CONF_PORT,
-    CONF_POWER,
-    CONF_SPEED,
-    CONF_TEMPERATURE,
+    DATA_REPORT,
     DOMAIN,
-    KIND_CEILING_FAN,
-    KIND_FAN,
-    KINDS,
     MANUFACTURER,
-    MODEL_CEILING_FAN,
-    MODEL_FAN,
+    OUTPUT_HOMEKIT,
     PERSIST_FILE_TEMPLATE,
     VERSION,
 )
+try:
+    from .barebones import BarebonesError
+except ModuleNotFoundError as err:
+    if err.name != f"{__name__}.barebones":
+        raise
+
+    class BarebonesError(Exception):
+        """Absent in a copy without the barebones modules; nothing raises it."""
+from .device import DeviceModel, component_options, validate_device
+from .device_hap import DeviceAccessory, prepare_components, cleanup_components
+from .const import KIND_CEILING_FAN, KIND_DEVICE, KIND_FAN
+try:
+    from .dev_legacy import recovery as _dev_legacy_recovery  # noqa: F401  (registers the shower's spec)
+except ModuleNotFoundError as err:
+    if err.name != f"{__name__}.dev_legacy":
+        raise
+try:
+    from .dev_legacy import wiring as _dev_legacy
+except ModuleNotFoundError as err:
+    if err.name != f"{__name__}.dev_legacy":
+        raise
+    _dev_legacy = None
+_LEGACY_KINDS = _dev_legacy.KINDS if _dev_legacy else ()
 from .iids import KitbashIIDStorage
-from .fan_direction import FanDirectionStorage
+from .names import KitbashNameStorage, renamed_options, service_key
+from .homekit.fan_direction import FanDirectionStorage
+from .homekit.generic import GenericAccessory
 from .recovery_storage import RecoveryStorage
 from .hap import (
-    FanAccessory,
     KitbashAccessory,
     KitbashDriver,
+    KitbashPairingQRView,
     async_dismiss_setup_message,
     async_show_setup_message,
 )
-from .model import (
-    AssembledFan,
-    ModelError,
-    build_assembled_fan,
-)
-from .assembly import mapping_for
-from .sources import (
-    fan_info,
-    light_info,
-    mode_options,
-    number_info,
-    select_info,
-)
-from .trace import Tracer, install_trace_handler, log_dir
+from .model import ModelError
+# The reads the types' setup modules make inside ``build``: imported here, in Home Assistant's import executor, so a
+# part's first build imports nothing on the event loop.
+from .sources import describe_entities, fan_info, light_info, mode_options, number_info, select_info  # noqa: F401
+from .report import ReportCapture, shape
+from .trace import RECORDER, Tracer, logs_dir
+
+# The one runtime route a part is built and published by. Its setup modules are imported now, for the same reason.
+registry = importlib.import_module(".engine.registry", __name__)
+registry.import_setups()
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH]
 
 # Integration-wide settings come from configuration.yaml:
 #   kitbash:
-#     dev_mode: true    # trace log under kitbash/logs; default off
+#     dev_mode: true    # dev trace in the marker's logs_dir, else <config>/kitbash/logs; default off
 CONFIG_SCHEMA = vol.Schema(
     {DOMAIN: vol.Schema({vol.Optional(CONF_DEV_MODE, default=False): cv.boolean})},
     extra=vol.ALLOW_EXTRA,
 )
 
+# A kitbash 0.1 entry (kind ``fan`` or ``ceiling_fan``) on its card; Configure says the same (``old_entry``).
+_OLD_ENTRY = "This entry is from kitbash 0.1 and cannot load in this version. Delete it and add the device again."
+
 MODELS = {
-    KIND_CEILING_FAN: MODEL_CEILING_FAN,
-    KIND_FAN: MODEL_FAN,
+    KIND_DEVICE: "Assembled device",
+    **(_dev_legacy.MODELS if _dev_legacy else {}),
 }
 
 
@@ -101,6 +113,10 @@ class KitbashRuntime:
 
     driver: KitbashDriver | None = None
     accessory: KitbashAccessory | None = None
+    # The options the served accessory stands for: what it was built from, then each name Kitbash wrote into the
+    # entry itself (names.py). The update listener reloads only for options other than these, or another title.
+    options: dict | None = None
+    title: str | None = None
 
 
 type KitbashConfigEntry = ConfigEntry[KitbashRuntime]
@@ -110,57 +126,68 @@ def _persist_path(hass: HomeAssistant, entry_id: str) -> str:
     return hass.config.path(STORAGE_DIR, PERSIST_FILE_TEMPLATE.format(entry_id=entry_id))
 
 
-def _build_model(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> AssembledFan:
+def _refuse_unloaded_parts(title: str, parts: list[dict]) -> None:
+    """Refuse a device holding a part of no registered type, naming the part and its kind."""
+    for part in parts:
+        if registry.find(part["kind"]) is None:
+            raise ConfigEntryError(
+                f"{title}: {part['name']!r} is a {part['kind']}, which this version of Kitbash does not load"
+            )
+
+
+def _build_model(hass: HomeAssistant, entry: ConfigEntry) -> object:
     """Turn the entry's data/options into a pure model, or raise ConfigEntryError."""
     kind = entry.data.get(CONF_KIND)
     options = entry.options
     try:
-        if kind in (KIND_CEILING_FAN, KIND_FAN):
-            # Entries made before the parts existed stored the fan under "fan".
-            power = options.get(CONF_POWER) or options.get(CONF_FAN)
-            speed = options.get(CONF_SPEED) or None
-            direction = options.get(CONF_DIRECTION) or None
-            mode = options.get(CONF_MODE) or None
-            # The fan-only kind never carries a light, whatever the options say.
-            light = (options.get(CONF_LIGHT) or None) if kind == KIND_CEILING_FAN else None
-            return build_assembled_fan(
-                entry.title,
-                power,
-                speed_entity_id=speed,
-                direction_entity_id=direction,
-                direction_reversed=bool(options.get(CONF_DIRECTION_REVERSED)),
-                oscillate_entity_id=options.get(CONF_OSCILLATE) or None,
-                light_entity_id=light,
-                temperature_entity_id=options.get(CONF_TEMPERATURE) or None,
-                named_speeds=bool(options.get(CONF_NAMED_SPEEDS)),
-                mode_entity_id=mode,
-                auto_option=options.get(CONF_AUTO_PRESET),
-                manual_option=options.get(CONF_MANUAL_PRESET),
-                fan_info=fan_info(hass, power),
-                light_info=light_info(hass, light),
-                number_info=number_info(hass, speed, mapping_for(options, CONF_SPEED)),
-                select_info=select_info(hass, speed, mapping_for(options, CONF_SPEED)),
-                direction_select_info=select_info(hass, direction, mapping_for(options, CONF_DIRECTION)),
-                oscillate_number_info=number_info(hass, options.get(CONF_OSCILLATE)),
-                oscillate_select_info=select_info(hass, options.get(CONF_OSCILLATE)),
-                mode_options=mode_options(hass, mode),
-            )
-    except ModelError as err:
+        if kind == KIND_DEVICE:
+            # Where it is published. HomeKit is the only output, and an entry saved before the Add flow wrote
+            # one has none: both load exactly as before. Another value is not handled yet.
+            output = entry.data.get(CONF_OUTPUT, OUTPUT_HOMEKIT)  # noqa: F841
+            parts = validate_device(options)
+            # Only the registered types' parts load: an older kind is refused on the entry card.
+            _refuse_unloaded_parts(entry.title, parts)
+            # Each part is built as the device publishes it: a Switch among
+            # Switches and Outlets alone is built as an Outlet; the stored part keeps its kind.
+            from .types import published_kinds
+
+            published = published_kinds(part["kind"] for part in parts)
+            return DeviceModel(entry.title, options["primary"], tuple(
+                (part, _build_model(hass, SimpleNamespace(data={CONF_KIND: kind},
+                    options=component_options(kind, part["options"]) if part.get("single_service") or part.get("basic_profile") else part["options"],
+                    title=part["name"]))) for part, kind in zip(parts, published, strict=True)))
+        # A part of a registered type: its setup module reads Home Assistant and builds the model.
+        if registry.find(kind) is not None:
+            return registry.build_part(hass, kind, entry.title, options)
+        # The dev kinds come last: the name is read only for a kind no branch above took.
+        if kind in _LEGACY_KINDS:
+            return _dev_legacy.build_model(hass, entry)
+    except (ModelError, BarebonesError) as err:
         raise ConfigEntryError(f"{entry.title}: {err}") from err
+    if kind in (KIND_FAN, KIND_CEILING_FAN):
+        raise ConfigEntryError(_OLD_ENTRY)
     raise ConfigEntryError(f"unknown accessory kind {kind!r}")
 
 
 def _make_accessory(
     hass: HomeAssistant,
     driver: KitbashDriver,
-    model: AssembledFan,
+    model: object,
     entry_id: str,
     model_name: str,
     trace: Tracer,
 ) -> KitbashAccessory:
-    return FanAccessory(hass, driver, model, entry_id, model_name=model_name, trace=trace)
+    """The one dispatch rule: a registered type's model is the generic accessory, a device is the composer."""
+    if registry.publisher(model) is not None:
+        return GenericAccessory(hass, driver, model, entry_id, trace=trace)
+    if isinstance(model, DeviceModel):
+        return DeviceAccessory(hass, driver, model, entry_id, _make_accessory, MODELS, trace)
+    # The dev kinds last: the name is read only for a model no branch above took.
+    if _dev_legacy is not None:
+        accessory = _dev_legacy.make_accessory(hass, driver, model, entry_id, model_name, trace)
+        if accessory is not None:
+            return accessory
+    raise TypeError(f"no accessory for {type(model).__name__}")
 
 
 def _make_driver(
@@ -201,9 +228,52 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Read the integration-wide YAML settings (none are required)."""
     yaml_conf = config.get(DOMAIN) or {}
     hass.data.setdefault(DOMAIN, {})[DATA_DEV_MODE] = bool(yaml_conf.get(CONF_DEV_MODE, False))
+    hass.http.register_view(KitbashPairingQRView)
     if hass.data[DOMAIN][DATA_DEV_MODE]:
-        _LOGGER.info("Kitbash dev mode is on; tracing to %s", log_dir(hass))
+        try:
+            path = await hass.async_add_executor_job(_open_dev_trace, hass.config.path)
+        except (OSError, ValueError) as err:  # a trace never stops kitbash (ValueError: a NUL in the marker's path)
+            _LOGGER.warning("Kitbash dev mode is on, but the trace could not be opened: %s", err)
+        else:
+            _LOGGER.info("Kitbash dev mode is on; tracing to %s", path)
+    capture = ReportCapture(
+        hass, labels=[*MODELS.values(), *(type_.label for type_ in registry.types())]
+    )
+    hass.data[DOMAIN][DATA_REPORT] = capture
+    await capture.async_setup()
     return True
+
+
+def _open_dev_trace(config_path) -> str:
+    """Blocking: the dev trace file, in the live copy's marker's ``logs_dir``, else ``<config>/kitbash/logs``."""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), ".dev-install"), encoding="utf-8") as file:
+            marker = file.read()
+    except (OSError, ValueError):  # ValueError: a marker that is not UTF-8
+        marker = None
+    return RECORDER.open_dev(logs_dir(config_path, marker))
+
+
+def _check_kind(kind) -> None:
+    """Refuse every entry kind but ``device`` and the dev kinds, before anything is set up; a kitbash 0.1 entry
+    (``fan``, ``ceiling_fan``) is told what to do."""
+    if kind in (KIND_FAN, KIND_CEILING_FAN):
+        raise ConfigEntryError(_OLD_ENTRY)
+    if kind not in (KIND_DEVICE, *_LEGACY_KINDS):
+        raise ConfigEntryError(f"unknown accessory kind {kind!r}")
+
+
+def _check_parts(entry) -> None:
+    """Refuse a ``device`` entry holding a part of no registered type before anything is set up, as ``_check_kind``
+    refuses a kind. At Home Assistant's start publishing waits for the start and an error there is only logged, so this
+    is what puts that refusal on the entry's card. A device ``validate_device`` refuses is left to ``_build_model``."""
+    if entry.data.get(CONF_KIND) != KIND_DEVICE:
+        return
+    try:
+        parts = validate_device(entry.options)
+    except ModelError:
+        return
+    _refuse_unloaded_parts(entry.title, parts)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: KitbashConfigEntry) -> bool:
@@ -213,8 +283,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: KitbashConfigEntry) -> b
     the source entities are loaded and the accessory shape -- a fan's speed
     step, a light's brightness -- is read from live state, not guessed.
     """
-    if entry.data.get(CONF_KIND) not in KINDS:
-        raise ConfigEntryError(f"Kitbash {VERSION} supports Fan and Ceiling fan; this entry is a {entry.data.get(CONF_KIND)}")
+    _check_kind(entry.data.get(CONF_KIND))
+    _check_parts(entry)
 
     entry.runtime_data = KitbashRuntime()
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -244,6 +314,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: KitbashConfigEntry) -> b
 
 async def _async_publish(hass: HomeAssistant, entry: KitbashConfigEntry) -> None:
     """Build the driver and accessory and start serving."""
+    # Taken before the build: an options change while this runs is not these options, and reloads.
+    entry.runtime_data.options = deepcopy(dict(entry.options))
+    entry.runtime_data.title = entry.title
     model = _build_model(hass, entry)
 
     advertised = await network.async_get_announce_addresses(hass)
@@ -260,37 +333,36 @@ async def _async_publish(hass: HomeAssistant, entry: KitbashConfigEntry) -> None
     await iid_storage.async_initialize()
     driver.iid_storage = iid_storage
 
-    trace_logger = None
-    if hass.data.get(DOMAIN, {}).get(DATA_DEV_MODE):
-        trace_logger = await hass.async_add_executor_job(install_trace_handler, log_dir(hass))
-    trace = Tracer(entry.title, trace_logger)
-    trace("publishing %s from %s", MODELS[entry.data[CONF_KIND]].lower(), model)
+    trace = Tracer(entry.title, RECORDER)
     driver.kitbash_options = dict(entry.options)
     recovery_storage = RecoveryStorage(hass, entry.entry_id)
-    command_binding = json.loads(json.dumps({
-        "model": asdict(model), "temperature_unit": str(hass.config.units.temperature_unit),
-    }, default=lambda value: sorted(value)))
-    await recovery_storage.async_initialize(
-        {"kind": entry.data[CONF_KIND], "options": dict(entry.options)}, command_binding
-    )
+    await recovery_storage.async_initialize({"kind": entry.data[CONF_KIND], "options": dict(entry.options)})
     driver.kitbash_recovery_storage = recovery_storage
-    if isinstance(model, AssembledFan) and model.direction is not None:
-        direction_storage = FanDirectionStorage(hass, entry.entry_id)
-        await direction_storage.async_initialize({
-            "power": model.power_entity_id,
-            "direction": model.direction.entity_id,
-            "reversed": model.direction.reversed,
-            "options": list(model.direction.options or ()),
-            "power_mapping": mapping_for(entry.options, CONF_POWER),
-            "direction_mapping": mapping_for(entry.options, CONF_DIRECTION),
-        })
-        driver.kitbash_direction_storage = direction_storage
+    if isinstance(model, DeviceModel):
+        await prepare_components(hass, driver, entry, model)
     accessory = _make_accessory(
         hass, driver, model, entry.entry_id, MODELS[entry.data[CONF_KIND]], trace
     )
+    # Names given in the Home app outlive the rebuild -- see names.py.
+    name_storage = KitbashNameStorage(hass, entry.entry_id)
+    await name_storage.async_initialize()
+    name_storage.bind(accessory, paired=driver.state.paired, rename=_entry_renamer(hass, entry, accessory))
+    driver.name_storage = name_storage
     # Bypass driver.add_accessory: it does file I/O in the caller's thread, and
     # the load/persist is handled in _make_driver and below instead.
     driver.accessory = accessory
+    # The report's vocabulary first, so the record below and HomeKit's first fetch are masked with this entry's names.
+    if (capture := hass.data.get(DOMAIN, {}).get(DATA_REPORT)) is not None:
+        capture.refresh(entry.entry_id, accessory, model.entity_ids)
+    if trace.enabled:
+        trace.event(
+            "published",
+            type=MODELS[entry.data[CONF_KIND]],
+            port=entry.data[CONF_PORT],
+            entities=list(model.entity_ids),
+            shape=shape(accessory),
+            paired=driver.state.paired,
+        )
     # Every id this shape needed is now allocated; keep them for the next one.
     iid_storage.async_save()
 
@@ -304,6 +376,8 @@ async def _async_publish(hass: HomeAssistant, entry: KitbashConfigEntry) -> None
     if not loaded:
         await hass.async_add_executor_job(driver.persist)
 
+    if isinstance(model, DeviceModel):
+        await cleanup_components(hass, entry.entry_id, [part["id"] for part, _ in model.parts])
     entry.runtime_data.driver = driver
     entry.runtime_data.accessory = accessory
 
@@ -329,8 +403,43 @@ async def _async_publish(hass: HomeAssistant, entry: KitbashConfigEntry) -> None
     )
 
 
+def _entry_renamer(hass: HomeAssistant, entry: KitbashConfigEntry, accessory: KitbashAccessory):
+    """The name store's ``rename`` hook: a kept Home rename of a device's accessory becomes that accessory's
+    name in the entry, when ``names.renamed_options`` says the entry takes it, with no reload: the accessory is
+    serving and the characteristic already holds the name. Each service is found through the component that owns it
+    (its driver's ``kitbash_component_id`` is the accessory's id). Returns whether the entry took the name."""
+    owners = {}
+    for component in getattr(accessory, "components", ()):
+        identity = getattr(component.driver, "kitbash_component_id", None)
+        if identity is None:
+            continue
+        for service in component.services:
+            owners[service_key(service)] = (identity, component.trace)
+
+    @callback
+    def _rename(key: str, name: str) -> bool:
+        owner = owners.get(key)
+        if owner is None:
+            return False
+        options = renamed_options(entry.options, owner[0], name)
+        if options is None:
+            return False
+        # Set before the update, so the listener it starts sees these options and does not reload.
+        entry.runtime_data.options = deepcopy(options)
+        hass.config_entries.async_update_entry(entry, options=options)
+        owner[1].event("name_saved", name=name)
+        return True
+
+    return _rename
+
+
 async def _async_update_listener(hass: HomeAssistant, entry: KitbashConfigEntry) -> None:
-    """Options changed: rebuild the accessory."""
+    """The entry changed: rebuild the accessory, unless it is still what the accessory stands for (a name Kitbash
+    wrote into the entry itself, names.py): the same options and the same title."""
+    runtime = getattr(entry, "runtime_data", None)
+    if (runtime is not None and runtime.options is not None and dict(entry.options) == runtime.options
+            and entry.title == runtime.title):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -340,13 +449,26 @@ async def async_unload_entry(hass: HomeAssistant, entry: KitbashConfigEntry) -> 
     # take the rest of Home Assistant's mDNS down with it.
     if (driver := entry.runtime_data.driver) is not None:
         await driver.async_stop()
+        if (name_storage := getattr(driver, "name_storage", None)) is not None:
+            # A reload builds a new store straight away; it must read this one.
+            await name_storage.async_flush()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Entry deleted: forget the pairing so a re-add starts clean."""
     async_dismiss_setup_message(hass, entry.entry_id)
+    if (capture := hass.data.get(DOMAIN, {}).get(DATA_REPORT)) is not None:
+        # The last entry gone takes the last Report Log switch with it: the report stops.
+        await capture.async_entry_removed(entry.entry_id)
+    if entry.data.get(CONF_KIND) == KIND_DEVICE:
+        await cleanup_components(hass, entry.entry_id)
+        for part in entry.options.get("accessories", []):
+            component_id = f"{entry.entry_id}.{part['id']}"
+            await FanDirectionStorage(hass, component_id).async_remove()
+            await RecoveryStorage(hass, component_id).async_remove()
     await KitbashIIDStorage(hass, entry.entry_id).async_remove()
+    await KitbashNameStorage(hass, entry.entry_id).async_remove()
     await FanDirectionStorage(hass, entry.entry_id).async_remove()
     await RecoveryStorage(hass, entry.entry_id).async_remove()
     path = _persist_path(hass, entry.entry_id)

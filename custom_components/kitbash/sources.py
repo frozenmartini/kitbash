@@ -7,23 +7,19 @@ the registry does not keep (a fan's ``percentage_step``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .controls import SCALAR_DOMAINS, ScalarControl
-from .assembly import EntityDescription
+from .assembly import EntityDescription  # noqa: F401  (stays importable from here)
+from .engine.inventory import _friendly_name, describe_entities, device_entity_ids  # noqa: F401  (moved; stays importable from here)
 from .model import (
     FAN_DOMAIN,
-    LIGHT_DOMAIN,
-    NUMBER_DOMAIN,
     NUMBER_DOMAINS,
-    INPUT_NUMBER_DOMAIN,
-    INPUT_BOOLEAN_DOMAIN,
     SELECT_DOMAIN,
     SENSOR_DOMAIN,
-    SWITCH_DOMAIN,
     FanInfo,
     LightInfo,
     NumberInfo,
@@ -35,6 +31,20 @@ ATTR_PRESET_MODES = "preset_modes"
 ATTR_PERCENTAGE_STEP = "percentage_step"
 ATTR_SUPPORTED_COLOR_MODES = "supported_color_modes"
 COLOR_MODE_ONOFF = "onoff"
+
+
+@callback
+def registry_labels(hass: HomeAssistant, entity_ids: list[str]) -> dict[str, str | None]:
+    """The label each entity's integration gave it ("Outlet 1"), if any."""
+    registry = er.async_get(hass)
+    labels: dict[str, str | None] = {}
+    for entity_id in entity_ids:
+        entry = registry.async_get(entity_id)
+        if entry is not None:
+            labels[entity_id] = entry.name or entry.original_name
+        elif (state := hass.states.get(entity_id)) is not None:
+            labels[entity_id] = state.name
+    return labels
 
 
 @callback
@@ -58,18 +68,42 @@ def fan_info(hass: HomeAssistant, entity_id: str | None) -> FanInfo:
 
 
 @callback
+def mqtt_speed_range(hass: HomeAssistant, entity_id: str | None) -> tuple[int, int] | None:
+    """The payload range an MQTT fan maps its percentages onto (``speed_range_min``/``max``).
+
+    Not in the fan's state: read from the MQTT entity itself, where HA keeps it as
+    ``_speed_range``. A private attribute, so anything unexpected gives None and the
+    caller shows percentages instead.
+    """
+    entry = er.async_get(hass).async_get(entity_id) if entity_id else None
+    if getattr(entry, "platform", None) != "mqtt":
+        return None
+    component = hass.data.get(FAN_DOMAIN)
+    entity = component.get_entity(entity_id) if hasattr(component, "get_entity") else None
+    found = getattr(entity, "_speed_range", None)
+    if (isinstance(found, tuple) and len(found) == 2 and all(isinstance(v, int) for v in found)
+            and found[0] <= found[1]):
+        return found
+    return None
+
+
+@callback
 def light_info(hass: HomeAssistant, entity_id: str | None) -> LightInfo:
-    """Whether a light entity dims."""
+    """Whether a light entity dims, its colour modes and its kelvin range: from the state, or from the registry's
+    capabilities when the state does not carry ``supported_color_modes`` (no state, or a restored ``unavailable``
+    one)."""
     if not entity_id:
         return LightInfo()
     if entity_id.split(".", 1)[0] in SCALAR_DOMAINS:
         return LightInfo(brightness=True)
-    modes: list[str] = []
-    if (state := hass.states.get(entity_id)) is not None:
-        modes = list(state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) or ())
+    attrs: dict = {}
+    if (state := hass.states.get(entity_id)) is not None and ATTR_SUPPORTED_COLOR_MODES in state.attributes:
+        attrs = dict(state.attributes)
     elif (entry := er.async_get(hass).async_get(entity_id)) is not None:
-        modes = list((entry.capabilities or {}).get(ATTR_SUPPORTED_COLOR_MODES) or ())
-    return LightInfo(brightness=any(mode != COLOR_MODE_ONOFF for mode in modes))
+        attrs = dict(entry.capabilities or {})
+    modes = tuple(attrs.get(ATTR_SUPPORTED_COLOR_MODES) or ())
+    return LightInfo(brightness=any(mode != COLOR_MODE_ONOFF for mode in modes), modes=modes,
+                     min_kelvin=attrs.get("min_color_temp_kelvin"), max_kelvin=attrs.get("max_color_temp_kelvin"))
 
 
 ATTR_MIN = "min"
@@ -128,30 +162,7 @@ def mode_options(hass: HomeAssistant, entity_id: str | None) -> tuple[str, ...]:
     return select_info(hass, entity_id).options
 
 
-# --- The flow's dropdowns: every entity of the power entity's device ----------------
-CANDIDATE_DOMAINS = (
-    FAN_DOMAIN, SWITCH_DOMAIN, INPUT_BOOLEAN_DOMAIN, SELECT_DOMAIN,
-    NUMBER_DOMAIN, INPUT_NUMBER_DOMAIN, SENSOR_DOMAIN, LIGHT_DOMAIN,
-)
-
-
-@dataclass(frozen=True)
-class Candidate:
-    """One entity offered in the part dropdowns."""
-
-    entity_id: str
-    label: str
-
-
-def _friendly_name(hass: HomeAssistant, entity_id: str) -> str:
-    if (state := hass.states.get(entity_id)) is not None:
-        return state.name
-    entry = er.async_get(hass).async_get(entity_id)
-    if entry is not None and (entry.name or entry.original_name):
-        return entry.name or entry.original_name or entity_id
-    return entity_id
-
-
+# --- An entity's label, as the review and its mapping pages show it ----------------
 @callback
 def entity_label(hass: HomeAssistant, entity_id: str) -> str:
     """'Fan Speed: 0–6 [number.example_fan_speed]' -- name, what it offers, id."""
@@ -177,28 +188,6 @@ def entity_label(hass: HomeAssistant, entity_id: str) -> str:
 
 
 @callback
-def device_candidates(hass: HomeAssistant, power_entity_id: str) -> list[Candidate]:
-    """The power entity and every other entity of its device, power first.
-
-    Ordered by domain (fan, switch, select, number, sensor, light) then by id,
-    so the dropdowns read the same for every part. Disabled entities are left
-    out. An entity without a device yields itself alone.
-    """
-    registry = er.async_get(hass)
-    ids: list[str] = [power_entity_id]
-    entry = registry.async_get(power_entity_id)
-    if entry is not None and entry.device_id:
-        siblings = [
-            e.entity_id
-            for e in er.async_entries_for_device(registry, entry.device_id)
-            if e.entity_id != power_entity_id and e.domain in CANDIDATE_DOMAINS
-        ]
-        siblings.sort(key=lambda eid: (CANDIDATE_DOMAINS.index(eid.split(".", 1)[0]), eid))
-        ids.extend(siblings)
-    return [Candidate(entity_id, entity_label(hass, entity_id)) for entity_id in ids]
-
-
-@callback
 def select_info(hass: HomeAssistant, entity_id: str | None, mapping: dict | None = None) -> SelectInfo:
     """Ordered options of a select entity."""
     if not entity_id:
@@ -212,42 +201,3 @@ def select_info(hass: HomeAssistant, entity_id: str | None, mapping: dict | None
     if (entry := er.async_get(hass).async_get(entity_id)) is not None:
         return SelectInfo(tuple(str(o) for o in (entry.capabilities or {}).get(ATTR_OPTIONS) or ()))
     return SelectInfo()
-
-
-@callback
-def describe_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[EntityDescription]:
-    registry = er.async_get(hass)
-    result = []
-    for entity_id in dict.fromkeys(entity_ids):
-        entry = registry.async_get(entity_id)
-        state = hass.states.get(entity_id)
-        attrs = dict(entry.capabilities or {}) if entry else {}
-        if entry:
-            attrs.setdefault("supported_features", entry.supported_features or 0)
-            attrs.setdefault("device_class", getattr(entry, "device_class", None) or getattr(entry, "original_device_class", None))
-        if state is not None:
-            attrs.update(state.attributes)
-        result.append(EntityDescription(
-            entity_id, _friendly_name(hass, entity_id),
-            (entry.original_name or "") if entry else "", attrs,
-            entry.device_id if entry else None, bool(entry.disabled_by) if entry else False,
-            str(entry.entity_category) if entry and entry.entity_category else None,
-        ))
-    return result
-
-
-@callback
-def device_entity_ids(hass: HomeAssistant, device_id: str) -> list[str]:
-    """Only this device and genuine child devices; never other devices on its hub."""
-    from homeassistant.helpers import device_registry as dr
-
-    devices = dr.async_get(hass)
-    device_ids = {device_id}
-    while True:
-        children = {device.id for device in devices.devices.values()
-                    if getattr(device, "parent_device_id", None) in device_ids}
-        if children <= device_ids:
-            break
-        device_ids.update(children)
-    registry = er.async_get(hass)
-    return sorted(entry.entity_id for entry in registry.entities.values() if entry.device_id in device_ids)

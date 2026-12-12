@@ -16,8 +16,9 @@ characteristic and service setters are invoked by HAP-python in the loop.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
-from functools import partial
+import secrets
 from typing import Any
 from uuid import UUID
 
@@ -26,10 +27,8 @@ from pyhap.accessory_driver import AccessoryDriver
 from pyhap.characteristic import Characteristic
 from pyhap.service import Service
 from pyhap.const import (
-    CATEGORY_FAN,
     HAP_PERMISSION_NOTIFY,
     HAP_REPR_ACCS,
-    HAP_REPR_AID,
     HAP_REPR_CHARS,
     HAP_REPR_IID,
     HAP_REPR_STATUS,
@@ -38,16 +37,18 @@ from pyhap.const import (
     STANDALONE_AID,
 )
 from pyhap.util import callback as pyhap_callback
+import pyqrcode
+
+from aiohttp import web
 
 from homeassistant.components import persistent_notification
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
-    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
@@ -57,92 +58,56 @@ from homeassistant.core import (
     State,
     callback,
 )
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    DATA_PAIRING_QR,
     DOMAIN,
     MANUFACTURER,
-    MAX_NAME_LENGTH,
-    MODEL_CEILING_FAN,
+    PAIRING_QR_URL,
     SIGNAL_WRITE,
     VERSION,
 )
 from .iids import KitbashIIDManager
-from .controls import SCALAR_DOMAINS, ScalarControl
+from .controls import SCALAR_DOMAINS, ScalarControl, contact_is_open
 from .assembly import mapping_for
-from .recovery import SourceRecovery
+from .recovery import RecoverySpec, SourceRecovery, readable
 from .recovery_bindings import configure_recovery
 from .const import (
-    CONF_VALUE_MAPPINGS, CONF_POWER, CONF_SPEED, CONF_DIRECTION, CONF_OSCILLATE,
-    CONF_MODE, CONF_LIGHT,
-    CONF_TEMPERATURE,
+    CONF_VALUE_MAPPINGS, CONF_OSCILLATE,
+    CONF_LIGHT,
+    CONF_TEMPERATURE, CONF_THERMOSTAT,
 )
 from .trace import Tracer
 from .model import (
     NUMBER_DOMAINS,
     SELECT_DOMAIN,
-    AssembledFan,
     OscillateSource,
-    direction_from_homekit,
-    direction_to_homekit,
-    homekit_to_speed,
-    level_to_percentage,
+    oscillate_chosen,
     oscillate_from_homekit,
     oscillate_to_homekit,
-    percentage_to_level,
-    speed_to_homekit,
-    temperature_to_celsius,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-# Alexa normally refreshes every minute. Allow a fresh poll after power returns.
-DIRECTION_RECOVERY_SECONDS = 90
-
-# HAP-python loader names (pyhap/resources/services.json, characteristics.json).
-SERV_FANV2 = "Fanv2"
-SERV_LIGHTBULB = "Lightbulb"
-SERV_TEMPERATURE_SENSOR = "TemperatureSensor"
-SERV_SWITCH = "Switch"
-CHAR_ON = "On"
-CHAR_NAME = "Name"
-CHAR_CONFIGURED_NAME = "ConfiguredName"
-CHAR_ACTIVE = "Active"
-CHAR_TARGET_FAN_STATE = "TargetFanState"
-CHAR_ROTATION_SPEED = "RotationSpeed"
-CHAR_ROTATION_DIRECTION = "RotationDirection"
-CHAR_SWING_MODE = "SwingMode"
-CHAR_BRIGHTNESS = "Brightness"
-CHAR_CURRENT_TEMPERATURE = "CurrentTemperature"
-# CurrentTemperature is Celsius by protocol; widen HAP-python's default range
-# the way Home Assistant's bridge does.
-PROP_CELSIUS = {"minValue": -273, "maxValue": 999}
-
-# HAP enum values.
-ACTIVE_INACTIVE, ACTIVE_ACTIVE = 0, 1
-TARGET_MANUAL, TARGET_AUTO = 0, 1
-DIRECTION_CLOCKWISE, DIRECTION_COUNTER = 0, 1
-
 # Home Assistant fan/light vocabulary (kept local: no import of those platforms).
 FAN_DOMAIN = "fan"
-LIGHT_DOMAIN = "light"
-ATTR_PERCENTAGE = "percentage"
-ATTR_PRESET_MODE = "preset_mode"
 ATTR_OSCILLATING = "oscillating"
-ATTR_DIRECTION = "direction"
 ATTR_BRIGHTNESS = "brightness"
-ATTR_BRIGHTNESS_PCT = "brightness_pct"
 ATTR_UNIT_OF_MEASUREMENT = "unit_of_measurement"
 # works_with_alexa leaves the unit off when Alexa reports a bare "Degrees" and
 # puts the scale here instead; without this a Fahrenheit reading would be taken
 # for Celsius. Same class of bug as the shower setpoint (2026-09-14).
 ATTR_REPORTED_UNIT = "reported_unit"
-SERVICE_SET_PERCENTAGE = "set_percentage"
-SERVICE_SET_PRESET_MODE = "set_preset_mode"
 SERVICE_OSCILLATE = "oscillate"
-SERVICE_SET_DIRECTION = "set_direction"
+# water_heater and climate share these: both publish current_temperature /
+# temperature as state attributes (checked against Home Assistant's own const.py
+# for each domain, 2026-09-14).
+ATTR_TEMPERATURE = "temperature"
+ATTR_CURRENT_TEMPERATURE = "current_temperature"
 
 NOTIFICATION_ID = f"{DOMAIN}_pairing_{{entry_id}}"
 
@@ -160,18 +125,27 @@ def _temperature_unit(state: State) -> str | None:
 def async_show_setup_message(
     hass: HomeAssistant, entry_id: str, name: str, pincode: bytes, uri: str
 ) -> None:
-    """Tell the user how to pair. The pin is all the Home app needs.
+    """Tell the user how to pair: a QR code, or the pin by hand.
 
-    No QR code yet: Home Assistant's bridge serves its QR through an HTTP view
-    and the notification markdown cannot embed one inline. In the Home app use
-    Add Accessory, "More options…", pick the accessory, then enter the code.
+    The QR is drawn the way Home Assistant's bridge draws its own: an SVG held
+    in memory and served by ``KitbashPairingQRView`` behind a fresh secret, as
+    notification markdown cannot carry a login. The URI's setup id is made anew
+    at each Core start, so the picture is only good until the next one.
     """
     pin = pincode.decode()
+    buffer = io.BytesIO()
+    pyqrcode.create(uri).svg(buffer, scale=5, module_color="#000", background="#FFF")
+    secret = secrets.token_hex(32)
+    hass.data.setdefault(DOMAIN, {}).setdefault(DATA_PAIRING_QR, {})[entry_id] = (
+        secret,
+        buffer.getvalue(),
+    )
     message = (
-        f"**{name}** is ready to pair. In the Home app choose Add Accessory, "
-        "then *More options…*, select it from the list and enter this code:\n"
+        f"**{name}** is ready to pair. Scan the QR code with the Home app "
+        "(Add Accessory), or choose *More options…*, select it from the list "
+        "and enter this code:\n"
         f"### {pin}\n"
-        f"Setup URI (for apps that take one): `{uri}`"
+        f"![QR code]({PAIRING_QR_URL}?{entry_id}-{secret})"
     )
     persistent_notification.async_create(
         hass, message, "Kitbash HomeKit pairing", NOTIFICATION_ID.format(entry_id=entry_id)
@@ -180,10 +154,33 @@ def async_show_setup_message(
 
 @callback
 def async_dismiss_setup_message(hass: HomeAssistant, entry_id: str) -> None:
-    """Remove the pairing notification."""
+    """Remove the pairing notification and stop serving its QR code."""
+    hass.data.get(DOMAIN, {}).get(DATA_PAIRING_QR, {}).pop(entry_id, None)
     persistent_notification.async_dismiss(
         hass, NOTIFICATION_ID.format(entry_id=entry_id)
     )
+
+
+class KitbashPairingQRView(HomeAssistantView):
+    """Serve an unpaired entry's QR code to the pairing notification.
+
+    No login, as the notification's image cannot send one (Home Assistant's
+    bridge does the same): the query is ``<entry_id>-<secret>``, and only the
+    secret of the notification now shown, for an entry still unpaired, works.
+    """
+
+    url = PAIRING_QR_URL
+    name = "api:kitbash:pairingqr"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        """Return the QR SVG, or refuse."""
+        entry_id, _, secret = request.query_string.partition("-")
+        hass = request.app[KEY_HASS]
+        held = hass.data.get(DOMAIN, {}).get(DATA_PAIRING_QR, {}).get(entry_id)
+        if not secret or held is None or not secrets.compare_digest(secret, held[0]):
+            raise Unauthorized
+        return web.Response(body=held[1], content_type="image/svg+xml")
 
 
 # --- Driver ----------------------------------------------------------------------
@@ -214,6 +211,9 @@ class KitbashDriver(AccessoryDriver):
         super().unpair(client_uuid)
         if self.state.paired:
             return
+        # Removed from the Home app: a re-add starts from the HA names.
+        if (name_storage := getattr(self, "name_storage", None)) is not None:
+            name_storage.async_clear()
         async_show_setup_message(
             self.hass,
             self.entry_id,
@@ -256,66 +256,48 @@ class KitbashDriver(AccessoryDriver):
             services = sum(
                 len(acc.get("services", ())) for acc in response.get(HAP_REPR_ACCS, ())
             )
-            trace("HK fetched the accessory database: %s services", services)
+            trace.event("hk_fetch", services=services)
         return response
 
     def get_characteristics(self, char_ids: list[str]) -> dict[str, Any]:
         """GET /characteristics: what the controller asked for and what it got."""
         response = super().get_characteristics(char_ids)
-        # A standalone accessory bypasses HAP-python's availability check.
-        # Report a part's failure on its own characteristic, preserving power.
+        # HAP-python (5.1+) answers No Response for every characteristic when `available` is False, that is when
+        # every source is unavailable. Short of that, report a part's failure on its own characteristic.
         for rep in response.get(HAP_REPR_CHARS, ()):
             if self.accessory.characteristic_fault(rep.get(HAP_REPR_IID)):
                 rep.pop(HAP_REPR_VALUE, None)
                 rep[HAP_REPR_STATUS] = HAP_SERVER_STATUS.SERVICE_COMMUNICATION_FAILURE
         if (trace := self._trace) is not None:
-            parts = []
+            chars = []
             for rep in response.get(HAP_REPR_CHARS, ()):
                 name = self._name_of(rep.get(HAP_REPR_IID))
                 if HAP_REPR_VALUE in rep:
-                    parts.append(f"{name}={rep[HAP_REPR_VALUE]!r}")
+                    chars.append({"char": name, "value": rep[HAP_REPR_VALUE]})
                 else:
-                    parts.append(f"{name} status {rep.get(HAP_REPR_STATUS)}")
-            trace("HK read %s", ", ".join(parts))
+                    chars.append({"char": name, "status": rep.get(HAP_REPR_STATUS)})
+            trace.event("hk_read", chars=chars)
         return response
 
     def set_characteristics(self, chars_query: dict[str, Any], client_addr: Any) -> Any:
         """PUT /characteristics: writes and event subscriptions, exactly as sent."""
         if (trace := self._trace) is not None:
-            parts = []
+            chars = []
             for query in chars_query.get(HAP_REPR_CHARS, ()):
-                text = self._name_of(query.get(HAP_REPR_IID))
+                char = {"char": self._name_of(query.get(HAP_REPR_IID))}
                 if HAP_REPR_VALUE in query:
-                    text += f"={query[HAP_REPR_VALUE]!r}"
+                    char["value"] = query[HAP_REPR_VALUE]
                 if HAP_PERMISSION_NOTIFY in query:
-                    text += " events " + ("on" if query[HAP_PERMISSION_NOTIFY] else "off")
-                parts.append(text)
+                    char["events"] = bool(query[HAP_PERMISSION_NOTIFY])
+                chars.append(char)
             # The address tells a phone from a home hub, which is the only way
             # to know whether two identical writes a second apart were one
             # finger or two devices (2026-09-14: two Faucet.Active=1, unknown).
             who = client_addr[0] if isinstance(client_addr, tuple) and client_addr else "?"
-            trace("HK put from %s: %s", who, "; ".join(parts))
-        queries = chars_query.get(HAP_REPR_CHARS, ())
-        rejected = [query for query in queries if HAP_REPR_VALUE in query
-                    and query.get(HAP_REPR_AID) == STANDALONE_AID
-                    and self.accessory.write_unavailable(query.get(HAP_REPR_IID), query[HAP_REPR_VALUE])]
-        if not rejected:
-            return super().set_characteristics(chars_query, client_addr)
-        # Reject before HAP-python updates values or runs service setters.
-        # Event subscriptions in a rejected query are still honored.
-        self._notify([{key: value for key, value in query.items() if key != HAP_REPR_VALUE}
-                      for query in rejected if HAP_PERMISSION_NOTIFY in query], client_addr)
-        filtered = [query for query in queries if query not in rejected]
-        response = super().set_characteristics({**chars_query, HAP_REPR_CHARS: filtered}, client_addr)
-        results = {rep[HAP_REPR_IID]: rep for rep in (response or {}).get(HAP_REPR_CHARS, ())}
-        return {HAP_REPR_CHARS: [
-            {HAP_REPR_AID: query[HAP_REPR_AID], HAP_REPR_IID: query[HAP_REPR_IID],
-             HAP_REPR_STATUS: HAP_SERVER_STATUS.SERVICE_COMMUNICATION_FAILURE}
-            if query in rejected else results.get(query[HAP_REPR_IID], {
-                HAP_REPR_AID: query[HAP_REPR_AID], HAP_REPR_IID: query[HAP_REPR_IID],
-                HAP_REPR_STATUS: HAP_SERVER_STATUS.SUCCESS})
-            for query in queries if HAP_REPR_VALUE in query
-        ]}
+            trace.event("hk_put", **{"from": who, "chars": chars})
+        # Every write goes to HAP-python, a control showing "No Response" included: kitbash refuses nothing, and HA
+        # itself skips an action on an unavailable entity.
+        return super().set_characteristics(chars_query, client_addr)
 
 
 # --- Accessory base ------------------------------------------------------------------
@@ -363,10 +345,18 @@ class KitbashAccessory(Accessory):
         self._reachable: set[str] = set()
         self._unsub: CALLBACK_TYPE | None = None
         self._last_states: dict[str, State] = {}
-        self._recovery = SourceRecovery(
-            self, async_call_later, getattr(driver, "kitbash_recovery_storage", None)
-        )
+        # Every state applied, unreadable ones included: a change releases the hold on that entity's controls.
+        self._seen: dict[str, tuple | None] = {}
+        self._recovery = SourceRecovery(self, getattr(driver, "kitbash_recovery_storage", None))
         self._recovery_initialized = False
+
+    def add_service(self, *services: Service) -> None:
+        """Namespace component services before their persistent IIDs are assigned."""
+        identity = getattr(self.driver, "kitbash_component_id", None)
+        if identity:
+            for service in services:
+                service.unique_id = f"{identity}:{service.unique_id or ''}"
+        super().add_service(*services)
 
     @callback
     def _record_write(self, service: Service, raw: dict[str, Any]) -> None:
@@ -382,7 +372,7 @@ class KitbashAccessory(Accessory):
             if char.display_name in raw
         }
         _LOGGER.debug("%s: HomeKit wrote %s -> stored %s", self.display_name, raw, stored)
-        self.trace("HK write %s: raw=%s stored=%s", service.display_name, raw, stored)
+        self.trace.event("hk_write", service=service.display_name, raw=raw, stored=stored)
         async_dispatcher_send(
             self.hass,
             SIGNAL_WRITE.format(entry_id=self.entry_id),
@@ -391,8 +381,18 @@ class KitbashAccessory(Accessory):
                 "raw": dict(raw),
                 "stored": stored,
                 "received_at": dt_util.utcnow().isoformat(),
+                **({"accessory": self.display_name, "component_id": self.driver.kitbash_component_id}
+                   if getattr(self.driver, "kitbash_component_id", None) else {}),
             },
         )
+
+    def recovery_spec(self) -> RecoverySpec | None:
+        """What this accessory's source recovery binds; the root keeps none."""
+        return None
+
+    def _recovery_contact_valid(self, entity_id: str) -> Any:
+        """The validator for a contact sensor read from a `sensor.` entity: its state maps to open or closed."""
+        return lambda state: contact_is_open(state.state, self._mapping(entity_id, "contact")) is not None
 
     def _seed(self) -> None:
         """Load current HA state so the first GET after start is right."""
@@ -425,20 +425,17 @@ class KitbashAccessory(Accessory):
 
     @property
     def available(self) -> bool:
-        """The accessory answers while any of its sources does."""
+        """The accessory answers while any of its sources has a state other than ``unavailable``."""
         return bool(self._reachable)
 
     def characteristic_fault(self, iid: int | None) -> bool:
-        """Whether a specific characteristic cannot currently be read."""
+        """Whether a specific characteristic answers "No Response": an entity behind it is unavailable or missing."""
         return self._recovery.fault(self.iid_manager.get_obj(iid))
-
-    def write_unavailable(self, iid: int | None, value: Any) -> bool:
-        return self._recovery.write_unavailable(self.iid_manager.get_obj(iid), value)
 
     def _source_state(self, entity_id: str) -> State | None:
         """Cached states feed derived displays; write readiness uses live state."""
         state = self.hass.states.get(entity_id)
-        if state is not None and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        if readable(state):
             return state
         return self._last_states.get(entity_id)
 
@@ -454,24 +451,25 @@ class KitbashAccessory(Accessory):
     def _trace_entity_change(
         self, entity_id: str, old: State | None, new: State | None
     ) -> None:
-        """Log what changed on a source entity, or that nothing did."""
+        """Record what changed on a source entity, or that nothing did. Called only while tracing."""
         if new is None:
-            self.trace("entity %s: removed (was %s)", entity_id, old.state if old else None)
+            self.trace.event("entity", entity=entity_id, change="removed",
+                             old=old.state if old else None, new=None)
             return
         if old is None:
-            self.trace("entity %s: appeared as %s %s", entity_id, new.state, dict(new.attributes))
+            self.trace.event("entity", entity=entity_id, change="appeared",
+                             old=None, new=new.state, attrs=dict(new.attributes))
             return
         changed_attrs = {
-            key: (old.attributes.get(key), new.attributes.get(key))
+            key: [old.attributes.get(key), new.attributes.get(key)]
             for key in set(old.attributes) | set(new.attributes)
             if old.attributes.get(key) != new.attributes.get(key)
         }
         if old.state == new.state and not changed_attrs:
-            self.trace("entity %s: unchanged (%s)", entity_id, new.state)
+            self.trace.event("entity", entity=entity_id, change="unchanged", old=old.state, new=new.state)
             return
-        self.trace(
-            "entity %s: %s -> %s attrs %s", entity_id, old.state, new.state, changed_attrs
-        )
+        self.trace.event("entity", entity=entity_id, change="changed",
+                         old=old.state, new=new.state, attrs=changed_attrs)
 
     @callback
     def _push(self, char: Characteristic | None, value: Any, source: str) -> None:
@@ -494,27 +492,31 @@ class KitbashAccessory(Accessory):
         char.set_value(value)
         if recovery is not None:
             recovery.remember(char)
-        service = getattr(char.service, "display_name", None)
-        name = f"{service}.{char.display_name}" if service else char.display_name
-        if char.value == old:
-            self.trace("push %s unchanged at %r <- %s", name, old, source)
-        else:
-            self.trace("push %s %r -> %r <- %s", name, old, char.value, source)
+        if self.trace.enabled:  # the hot path: off, no name and no fields are built
+            service = getattr(char.service, "display_name", None)
+            name = f"{service}.{char.display_name}" if service else char.display_name
+            self.trace.event("push", char=name, old=old, new=char.value, source=source, unchanged=char.value == old)
 
     @callback
     def _apply_state(self, entity_id: str, state: State | None) -> None:
+        """One entity's state: a change from the last one seen releases the hold on its controls (any change,
+        ``unavailable`` and back included); a state other than ``unavailable`` keeps the accessory reachable; an
+        unreadable one (``unknown``, out of range) pushes nothing, so the last value stays."""
         recovery = getattr(self, "_recovery", None)
-        if (state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
-                or recovery is not None and not recovery.live_available(entity_id)):
+        seen = None if state is None else (state.state, state.attributes)
+        seen_states = self.__dict__.setdefault("_seen", {})
+        if recovery is not None and (entity_id not in seen_states or seen_states[entity_id] != seen):
+            recovery.release(entity_id)
+        seen_states[entity_id] = seen
+        if state is None or state.state == STATE_UNAVAILABLE:
             self._reachable.discard(entity_id)
+        else:
+            self._reachable.add(entity_id)
+        if not readable(state) or recovery is not None and not recovery.live_available(entity_id):
             if recovery is not None:
                 recovery.sync()
             return
-        self._reachable.add(entity_id)
         if recovery is not None:
-            previous = self._last_states.get(entity_id)
-            if previous is None or (previous.state, previous.attributes) != (state.state, state.attributes):
-                recovery.failed_entities.discard(entity_id)
             self._last_states[entity_id] = state
         try:
             self._update_from_state(entity_id, self._part_state(entity_id, state))
@@ -564,16 +566,35 @@ class KitbashAccessory(Accessory):
         brightness = self._control(state, CONF_LIGHT).percentage(state.state)
         if brightness is not None:
             attrs.setdefault(ATTR_BRIGHTNESS, round(brightness * 255 / 100))
+        scalar = self._control(state, CONF_THERMOSTAT).scalar(state.state)
+        attrs.setdefault(ATTR_CURRENT_TEMPERATURE, scalar)
+        attrs.setdefault(ATTR_TEMPERATURE, scalar)
         for role in (CONF_TEMPERATURE, "reading"):
             mapping = self._mapping(entity_id, role)
             if mapping.get("unit"):
                 attrs[ATTR_UNIT_OF_MEASUREMENT] = mapping["unit"]
         return State(entity_id, state.state, attrs)
 
+    def _swing_value(self, state: State, source: OscillateSource, raw: Any, role: str) -> int | None:
+        """SwingMode from a source; a chosen Off/On pair reads exactly, any other value is left alone."""
+        mapping = self._mapping(state.entity_id, role)
+        if source.domain in SCALAR_DOMAINS and "off" in mapping and "on" in mapping:
+            return oscillate_chosen(source.domain, mapping["off"], mapping["on"], raw)
+        if "off" in mapping and "on" in mapping:  # a toggle or a fan's own, its Off and On as "off"/"on"
+            plain = oscillate_to_homekit(source, raw)
+            return None if plain is None else oscillate_chosen(source.domain, mapping["off"], mapping["on"], ("off", "on")[plain])
+        if mapping:
+            return int(self._state_on(state, role))
+        return oscillate_to_homekit(source, raw)
+
     @callback
     def _write_oscillate(self, source: OscillateSource, value: int) -> None:
         role = CONF_OSCILLATE
-        if self._mapping(source.entity_id, role):
+        mapping = self._mapping(source.entity_id, role)
+        if source.domain not in SCALAR_DOMAINS and "off" in mapping and "on" in mapping:
+            # A toggle or a fan's own with its Off and On chosen ("off"/"on", maybe swapped).
+            value = int(mapping["on" if value == 1 else "off"] == "on")
+        elif mapping:
             self._call(source.domain, SERVICE_OSCILLATE,
                        {ATTR_ENTITY_ID: source.entity_id, ATTR_OSCILLATING: value == 1}, role=role)
             return
@@ -589,20 +610,16 @@ class KitbashAccessory(Accessory):
         self._call(source.domain, service, {ATTR_ENTITY_ID: source.entity_id, **payload}, role=role)
 
     @callback
-    def _call(self, domain: str, service: str, data: dict[str, Any], *, role: str | None = None) -> None:
-        """Run a service call from a HomeKit write (HAP-python calls us in the loop)."""
+    def _call(self, domain: str, service: str, data: dict[str, Any], *, role: str | None = None
+              ) -> asyncio.Task[bool] | bool:
+        """Run a service call from a HomeKit write (HAP-python calls us in the loop), at once: nothing is staged or
+        refused, an unavailable source included (HA skips it). Returns the task running it; ``False`` when
+        nothing is sent (stopped, or a scalar source with no state or a value its control refuses, which resyncs the
+        source). An in-order sender awaits the task and stops on ``False``; every other caller ignores the result."""
         entity_id = data.get(ATTR_ENTITY_ID)
         recovery = getattr(self, "_recovery", None)
-        if recovery is not None:
-            if recovery.stopped:
-                return
-            if recovery.stage(domain, service, data, role):
-                return
-            if isinstance(entity_id, str) and not recovery.live_available(entity_id):
-                recovery.failed_entities.add(entity_id)
-                recovery.sync()
-                _LOGGER.error("%s: cannot write unavailable source %s", self.display_name, entity_id)
-                return
+        if recovery is not None and recovery.stopped:
+            return False
         source_domain = entity_id.split(".", 1)[0] if isinstance(entity_id, str) else domain
         if source_domain in SCALAR_DOMAINS:
             state = self.hass.states.get(entity_id)
@@ -612,624 +629,32 @@ class KitbashAccessory(Accessory):
                 service, data = self._control(state, role).service(service, data)
             except (TypeError, ValueError) as err:
                 _LOGGER.error("%s: cannot write %s: %s", self.display_name, entity_id, err)
+                # Nothing was sent: the tile shows the entity's state at once, a hold on it included.
+                if recovery is not None:
+                    recovery.release(entity_id)
                 self._apply_state(entity_id, state)
-                return
+                return False
             domain = source_domain
         _LOGGER.debug("%s: HomeKit -> %s.%s %s", self.display_name, domain, service, data)
-        self.trace("call %s.%s %s", domain, service, data)
-        self.hass.async_create_task(
+        self.trace.event("call", domain=domain, service=service, data=data)
+        return self.hass.async_create_task(
             self._async_call(domain, service, data), eager_start=True
         )
 
     async def _async_call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True)
-            self.trace("call %s.%s done", domain, service)
+            self.trace.event("call_done", domain=domain, service=service)
             if (recovery := getattr(self, "_recovery", None)) is not None:
-                recovery.failed_entities.discard(data.get(ATTR_ENTITY_ID))
                 recovery.sync()
             return True
         except Exception as err:  # noqa: BLE001 - surface any failure, then resync
             _LOGGER.exception("%s: %s.%s %s failed", self.display_name, domain, service, data)
-            self.trace("call %s.%s FAILED: %s", domain, service, err)
+            self.trace.event("call_failed", domain=domain, service=service, error=str(err))
             entity_id = data.get(ATTR_ENTITY_ID)
-            if (recovery := getattr(self, "_recovery", None)) is not None:
-                # A queued setting reports failure on its part, rather than
-                # faulting the other controls of a shared climate/fan entity.
-                if asyncio.current_task() not in recovery.tasks.values():
-                    recovery.failed_entities.add(entity_id)
             if isinstance(entity_id, str):
+                # The entity's controls show its current state at once, with no fault.
+                if (recovery := getattr(self, "_recovery", None)) is not None:
+                    recovery.release(entity_id)
                 self._apply_state(entity_id, self.hass.states.get(entity_id))
             return False
-
-
-# --- Assembled fan ----------------------------------------------------------------
-class FanAccessory(KitbashAccessory):
-    """A Fanv2 service from parts, plus a Lightbulb from a light entity and a
-    TemperatureSensor from a temperature sensor entity.
-
-    Fanv2 characteristics: Active <- the power entity; RotationSpeed <- the
-    speed part (fan percentage, number or select, always mapped onto 0-100,
-    see ``model.SpeedSource``); RotationDirection <- the direction part, with
-    an optional reversal; SwingMode <- the oscillate part; TargetFanState <-
-    the mode part (a fan's presets or a select, two of its options named Auto
-    and Manual, or a switch: on = Auto). CurrentFanState is deliberately absent: the Home app
-    never showed it (observed 2026-09-13). Fanv2 has no temperature setpoint:
-    Auto only hands speed control to the device.
-
-    With ``named_speeds`` the accessory also publishes one Switch service per
-    speed level, each linked to the Fanv2 -- the only way the Home app shows
-    named speeds (Low / Medium / High), since RotationSpeed is a percentage by
-    protocol. It is how Home Assistant's own bridge exposes preset modes.
-    Exactly one is on at a time; switching the on one off stops the fan.
-
-    Writes arrive as one batch per service (the Home app sends Active and
-    RotationSpeed together), handled in HA's own Fan accessory order. Every
-    batch is also published to the diagnostic sensor, raw and as stored.
-    """
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        driver: KitbashDriver,
-        fan: AssembledFan,
-        entry_id: str,
-        model_name: str = MODEL_CEILING_FAN,
-        trace: Tracer | None = None,
-    ) -> None:
-        super().__init__(
-            hass, driver, fan.name, entry_id, model_name, CATEGORY_FAN, fan.entity_ids, trace
-        )
-        self.fan = fan
-        self._direction_storage = getattr(driver, "kitbash_direction_storage", None)
-        self._direction_confirmed = (
-            self._direction_storage.confirmed if self._direction_storage else None
-        )
-        self._direction_pending = (
-            self._direction_storage.pending if self._direction_storage else None
-        )
-        self._direction_task: asyncio.Task | None = None
-        self._direction_timer: CALLBACK_TYPE | None = None
-        self._direction_attempted: int | None = None
-        self._direction_was_ready = False
-        self._direction_fault = False
-        self._direction_timed_out = False
-        self._direction_stopped = False
-        self._direction_power_off_requested = False
-        self._power_off_interrupted = False
-        self._power_off_timer: CALLBACK_TYPE | None = None
-
-        chars = [CHAR_NAME, CHAR_CONFIGURED_NAME]
-        if fan.speed:
-            chars.append(CHAR_ROTATION_SPEED)
-        if fan.direction:
-            chars.append(CHAR_ROTATION_DIRECTION)
-        if fan.oscillate:
-            chars.append(CHAR_SWING_MODE)
-        if fan.mode:
-            chars.append(CHAR_TARGET_FAN_STATE)
-        self.serv_fan = serv_fan = self.add_preload_service(
-            SERV_FANV2, chars, unique_id=fan.power_entity_id
-        )
-        serv_fan.is_primary_service = True
-        serv_fan.configure_char(CHAR_NAME, value=fan.name)
-        serv_fan.configure_char(CHAR_CONFIGURED_NAME, value=fan.name)
-        self.char_active = serv_fan.configure_char(CHAR_ACTIVE, value=ACTIVE_INACTIVE)
-        self.char_speed: Characteristic | None = None
-        self.char_direction: Characteristic | None = None
-        self.char_swing: Characteristic | None = None
-        self.char_target: Characteristic | None = None
-        if fan.speed:
-            props = fan.speed.homekit_props
-            # Start at the top, not 0: HomeKit treats a stored 0 as "off" and
-            # would restore 100 on the next turn-on. Real value follows from state.
-            self.char_speed = serv_fan.configure_char(
-                CHAR_ROTATION_SPEED, value=props["maxValue"], properties=props
-            )
-        if fan.direction:
-            self.char_direction = serv_fan.configure_char(
-                CHAR_ROTATION_DIRECTION,
-                value=(self._direction_pending if self._direction_pending is not None
-                       else self._direction_confirmed if self._direction_confirmed is not None
-                       else DIRECTION_CLOCKWISE),
-            )
-        if fan.oscillate:
-            self.char_swing = serv_fan.configure_char(CHAR_SWING_MODE, value=0)
-        if fan.mode:
-            self.char_target = serv_fan.configure_char(
-                CHAR_TARGET_FAN_STATE, value=TARGET_MANUAL
-            )
-        serv_fan.setter_callback = self._set_fan_chars
-
-        # One Switch per named speed, linked to the fan so the Home app groups
-        # them under it (HA does the same for preset modes, type_fans.py).
-        self.speed_switches: list[Characteristic] = []
-        for index, label in enumerate(fan.speed_names):
-            serv_speed = self.add_preload_service(
-                SERV_SWITCH, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=f"speed-{index}"
-            )
-            serv_fan.add_linked_service(serv_speed)
-            serv_speed.configure_char(
-                CHAR_NAME, value=f"{fan.name} {label}"[:MAX_NAME_LENGTH]
-            )
-            serv_speed.configure_char(CHAR_CONFIGURED_NAME, value=label)
-            self.speed_switches.append(serv_speed.configure_char(CHAR_ON, value=False))
-            serv_speed.setter_callback = partial(self._set_speed_switch, index, serv_speed)
-
-        self.serv_light: Service | None = None
-        self.char_light_on: Characteristic | None = None
-        self.char_brightness: Characteristic | None = None
-        if fan.light_entity_id:
-            light_chars = [CHAR_NAME, CHAR_CONFIGURED_NAME]
-            if fan.brightness:
-                light_chars.append(CHAR_BRIGHTNESS)
-            self.serv_light = serv_light = self.add_preload_service(
-                SERV_LIGHTBULB, light_chars, unique_id=fan.light_entity_id
-            )
-            serv_light.configure_char(CHAR_NAME, value=fan.light_name)
-            serv_light.configure_char(CHAR_CONFIGURED_NAME, value=fan.light_name)
-            self.char_light_on = serv_light.configure_char(CHAR_ON, value=False)
-            if fan.brightness:
-                self.char_brightness = serv_light.configure_char(
-                    CHAR_BRIGHTNESS, value=100
-                )
-            serv_light.setter_callback = self._set_light_chars
-
-        self.char_temperature: Characteristic | None = None
-        if fan.temperature_entity_id:
-            serv_temp = self.add_preload_service(
-                SERV_TEMPERATURE_SENSOR,
-                [CHAR_NAME, CHAR_CONFIGURED_NAME],
-                unique_id=fan.temperature_entity_id,
-            )
-            serv_temp.configure_char(CHAR_NAME, value=fan.temperature_name)
-            serv_temp.configure_char(CHAR_CONFIGURED_NAME, value=fan.temperature_name)
-            self.char_temperature = serv_temp.configure_char(
-                CHAR_CURRENT_TEMPERATURE, value=0, properties=PROP_CELSIUS
-            )
-        self._seed()
-
-    # -- HA -> HomeKit --
-    @callback
-    def _apply_state(self, entity_id: str, state: State | None) -> None:
-        if entity_id == self.fan.power_entity_id and self._direction_power_off_requested:
-            power = self._direction_power()
-            if power is None:
-                self._power_off_interrupted = True
-            elif power is False or self._power_off_interrupted:
-                self._set_power_off_requested(False)
-        super()._apply_state(entity_id, state)
-        if self.fan.direction and entity_id in (
-            self.fan.power_entity_id, self.fan.direction.entity_id
-        ):
-            self._sync_direction()
-
-    def characteristic_fault(self, iid: int | None) -> bool:
-        return super().characteristic_fault(iid) or bool(
-            self.char_direction is not None
-            and iid == self.iid_manager.get_iid(self.char_direction)
-            and (self._direction_fault or (
-                self._direction_power() is None and self._read_direction() is None
-            ))
-        )
-
-    def _direction_power(self) -> bool | None:
-        state = self.hass.states.get(self.fan.power_entity_id)
-        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-            return None
-        if state.entity_id.split(".", 1)[0] in SCALAR_DOMAINS:
-            return self._control(state, CONF_POWER).is_on(state.state)
-        return {STATE_ON: True, STATE_OFF: False}.get(state.state)
-
-    def _read_direction(self) -> int | None:
-        direction = self.fan.direction
-        if direction is None:
-            return None
-        state = self.hass.states.get(direction.entity_id)
-        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-            return None
-        raw = state.attributes.get(ATTR_DIRECTION) if direction.domain == FAN_DOMAIN else state.state
-        if direction.domain in NUMBER_DOMAINS:
-            on = self._control(state, CONF_DIRECTION).is_on(raw)
-            raw = None if on is None else STATE_ON if on else STATE_OFF
-        return direction_to_homekit(direction, raw)
-
-    def _remember_direction(self) -> None:
-        if self._direction_storage is not None:
-            self._direction_storage.update(self._direction_confirmed, self._direction_pending)
-
-    def _cancel_direction_timer(self) -> None:
-        if self._direction_timer is not None:
-            self._direction_timer()
-            self._direction_timer = None
-
-    def _set_direction_fault(self, fault: bool) -> None:
-        if fault == self._direction_fault:
-            return
-        self._direction_fault = fault
-        if fault:
-            _LOGGER.warning(
-                "%s: direction source %s did not recover or confirm the requested setting; "
-                "power remains controllable, pending direction is retained",
-                self.display_name, self.fan.direction.entity_id,
-            )
-        else:
-            self.trace("direction source recovered or fan is off")
-
-    @callback
-    def _direction_expired(self, _now: Any) -> None:
-        self._direction_timer = None
-        if self._direction_power() is True and not self._direction_power_off_requested:
-            self._direction_timed_out = True
-            self._set_direction_fault(True)
-
-    def _sync_direction(self) -> None:
-        """Hold a requested choice until both power and direction are usable."""
-        if self.fan.direction is None or self._direction_stopped:
-            return
-        actual = self._read_direction()
-        if actual is not None:
-            self._direction_confirmed = actual
-            if self._direction_pending is None:
-                self._push(self.char_direction, actual, self.fan.direction.entity_id)
-        powered = self._direction_power() is True and not self._direction_power_off_requested
-        ready = powered and actual is not None
-        if ready and not self._direction_was_ready:
-            self._direction_attempted = None
-            self._direction_timed_out = False
-            self._cancel_direction_timer()
-            self._set_direction_fault(False)
-        self._direction_was_ready = ready
-        if not powered:
-            self._cancel_direction_timer()
-            self._direction_timed_out = False
-            self._direction_attempted = None
-            self._set_direction_fault(False)
-        elif ready and actual == self._direction_pending and self._direction_task is None:
-            self._direction_pending = None
-        if powered and (not ready or self._direction_pending is not None):
-            if self._direction_timer is None and not self._direction_timed_out:
-                self._direction_timer = async_call_later(
-                    self.hass, DIRECTION_RECOVERY_SECONDS, self._direction_expired
-                )
-            if (ready and self._direction_pending is not None and self._direction_task is None
-                    and self._direction_attempted != self._direction_pending):
-                value = self._direction_pending
-                self._direction_attempted = value
-                self._direction_task = self.hass.async_create_task(
-                    self._async_write_direction(value), eager_start=False
-                )
-        elif powered:
-            self._cancel_direction_timer()
-            self._direction_timed_out = False
-            self._set_direction_fault(False)
-        self._remember_direction()
-
-    async def _async_write_direction(self, value: int) -> None:
-        """Serialize direction writes; only an observed state consumes the queue."""
-        try:
-            if (self._direction_power() is not True or self._direction_power_off_requested
-                    or self._read_direction() is None or self._direction_pending != value):
-                return
-            direction = self.fan.direction
-            target = direction_from_homekit(direction, value)
-            domain = direction.domain
-            if domain == FAN_DOMAIN:
-                service, payload = SERVICE_SET_DIRECTION, {ATTR_DIRECTION: target}
-            elif domain == SELECT_DOMAIN:
-                service, payload = "select_option", {"option": target}
-            else:
-                service, payload = SERVICE_TURN_ON if target else SERVICE_TURN_OFF, {}
-            data = {ATTR_ENTITY_ID: direction.entity_id, **payload}
-            if domain in SCALAR_DOMAINS:
-                state = self.hass.states.get(direction.entity_id)
-                service, data = self._control(state, CONF_DIRECTION).service(service, data)
-            self.trace("call %s.%s %s (deferred direction)", domain, service, data)
-            await self.hass.services.async_call(domain, service, data, blocking=True)
-        except Exception as err:  # noqa: BLE001 - retain the queued choice on failure
-            _LOGGER.error("%s: deferred direction write failed: %s", self.display_name, err)
-            if self._direction_pending == value and self._direction_power() is True:
-                self._set_direction_fault(True)
-        finally:
-            self._direction_task = None
-            self._sync_direction()
-
-    async def stop(self) -> None:
-        self._direction_stopped = True
-        self._set_power_off_requested(False)
-        self._cancel_direction_timer()
-        if self._direction_task is not None:
-            task = self._direction_task
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        if self._direction_storage is not None:
-            await self._direction_storage.async_flush()
-        await super().stop()
-
-    async def _async_call(self, domain: str, service: str, data: dict[str, Any]) -> bool:
-        success = await super()._async_call(domain, service, data)
-        if not success and data.get(ATTR_ENTITY_ID) == self.fan.power_entity_id:
-            # A rejected power-off must not leave direction permanently paused.
-            self._set_power_off_requested(False)
-            if (recovery := getattr(self, "_recovery", None)) is not None:
-                recovery.sync()
-            self._sync_direction()
-        return success
-
-    @callback
-    def _update_from_state(self, entity_id: str, state: State) -> None:
-        fan = self.fan
-        if entity_id == fan.power_entity_id:
-            is_on = self._state_on(state, CONF_POWER)
-            self._push(self.char_active, ACTIVE_ACTIVE if is_on else ACTIVE_INACTIVE, entity_id)
-        if fan.mode and entity_id == fan.mode.entity_id and self.char_target is not None:
-            current = (
-                state.attributes.get(ATTR_PRESET_MODE)
-                if fan.mode.domain == FAN_DOMAIN
-                else state.state
-            )
-            if fan.mode.domain in NUMBER_DOMAINS:
-                current = self._scalar(state, CONF_MODE)
-                try:
-                    is_auto = float(current) == float(fan.mode.auto)
-                except (TypeError, ValueError):
-                    is_auto = False
-            else:
-                is_auto = current == fan.mode.auto
-            self._push(
-                self.char_target,
-                TARGET_AUTO if is_auto else TARGET_MANUAL,
-                entity_id,
-            )
-        if fan.speed and entity_id == fan.speed.entity_id and self.char_speed is not None:
-            raw = (
-                state.attributes.get(ATTR_PERCENTAGE)
-                if fan.speed.domain == FAN_DOMAIN
-                else state.state
-            )
-            # While the power entity is off keep the stored speed (turn-on restores it).
-            power = self.hass.states.get(fan.power_entity_id)
-            if power is not None and self._state_on(power, CONF_POWER):
-                value = speed_to_homekit(fan.speed, raw)
-                if value is not None:
-                    self._push(self.char_speed, value, entity_id)
-        if (
-            self.speed_switches
-            and fan.speed
-            and entity_id in (fan.power_entity_id, fan.speed.entity_id)
-        ):
-            # Exactly one on, none while the fan is off. While it runs but the
-            # speed entity reads nothing usable (an Alexa number's 0 sentinel,
-            # say) the switches hold, the way the slider holds its last value.
-            power = self.hass.states.get(fan.power_entity_id)
-            if power is not None and not self._state_on(power, CONF_POWER):
-                for char in self.speed_switches:
-                    self._push(char, False, entity_id)
-            elif (active := self._active_speed_level()) is not None:
-                for index, char in enumerate(self.speed_switches):
-                    self._push(char, index == active, entity_id)
-        if fan.oscillate and entity_id == fan.oscillate.entity_id and self.char_swing is not None:
-            raw = (
-                state.attributes.get(ATTR_OSCILLATING)
-                if fan.oscillate.domain == FAN_DOMAIN else state.state
-            )
-            value = (int(self._state_on(state, CONF_OSCILLATE)) if self._mapping(entity_id, CONF_OSCILLATE)
-                     else oscillate_to_homekit(fan.oscillate, raw))
-            if value is not None:
-                self._push(self.char_swing, value, entity_id)
-        if entity_id == fan.light_entity_id and self.char_light_on is not None:
-            is_on = self._state_on(state, CONF_LIGHT)
-            self._push(self.char_light_on, is_on, entity_id)
-            if self.char_brightness is not None and is_on:
-                brightness = state.attributes.get(ATTR_BRIGHTNESS)
-                if brightness is not None:
-                    self._push(self.char_brightness, max(1, round(int(brightness) * 100 / 255)), entity_id)
-        if entity_id == fan.temperature_entity_id and self.char_temperature is not None:
-            celsius = temperature_to_celsius(self._scalar(state, CONF_TEMPERATURE), _temperature_unit(state))
-            if celsius is not None:
-                self._push(self.char_temperature, celsius, entity_id)
-
-    # -- HomeKit -> HA --
-    @callback
-    def _set_power_off_requested(self, requested: bool) -> None:
-        if self._power_off_timer is not None:
-            self._power_off_timer()
-            self._power_off_timer = None
-        self._direction_power_off_requested = requested
-        self._power_off_interrupted = False
-        if requested:
-            self._power_off_timer = async_call_later(
-                self.hass, DIRECTION_RECOVERY_SECONDS, self._power_off_expired
-            )
-
-    @callback
-    def _power_off_expired(self, _now: Any) -> None:
-        self._set_power_off_requested(False)
-        if self._direction_power() is True:
-            _LOGGER.warning("%s: power source %s did not confirm Off",
-                            self.display_name, self.fan.power_entity_id)
-            self._recovery.failed_entities.add(self.fan.power_entity_id)
-        self._recovery.sync()
-        if self.fan.direction:
-            self._sync_direction()
-
-    @callback
-    def _set_power(self, on: bool) -> None:
-        self._set_power_off_requested(not on)
-        if (recovery := getattr(self, "_recovery", None)) is not None:
-            recovery.sync()
-        if self.fan.direction:
-            self._sync_direction()
-        domain = self.fan.power_entity_id.split(".", 1)[0]
-        self._call(
-            domain, SERVICE_TURN_ON if on else SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: self.fan.power_entity_id}, role=CONF_POWER,
-        )
-
-    @callback
-    def _active_speed_level(self) -> int | None:
-        """Which named speed is on, read from live state; None while the fan is off."""
-        speed = self.fan.speed
-        if speed is None:
-            return None
-        power = self.hass.states.get(self.fan.power_entity_id)
-        if power is None or not self._state_on(power, CONF_POWER):
-            return None
-        state = self.hass.states.get(speed.entity_id)
-        if state is None:
-            return None
-        raw = (
-            state.attributes.get(ATTR_PERCENTAGE)
-            if speed.domain == FAN_DOMAIN
-            else state.state
-        )
-        value = speed_to_homekit(speed, raw)
-        return None if value is None else percentage_to_level(speed.count, value)
-
-    @callback
-    def _set_speed_switch(self, index: int, service: Service, values: dict[str, Any]) -> None:
-        """One named-speed Switch written from a controller."""
-        self._record_write(service, values)
-        speed = self.fan.speed
-        if CHAR_ON not in values or speed is None:
-            return
-        if not values[CHAR_ON]:
-            # Switching off the speed the fan is running at means stop. Any
-            # other switch is already off, so that write is a no-op.
-            if self._active_speed_level() == index:
-                self._set_power(False)
-            return
-        target = homekit_to_speed(speed, level_to_percentage(speed.count, index))
-        if target is None:
-            return
-        # Start a native fan at the requested speed in one power command;
-        # separate speed sources wait for the observed power-on.
-        if speed.domain == FAN_DOMAIN and speed.entity_id == self.fan.power_entity_id:
-            self._set_power_off_requested(False)
-            self._call(FAN_DOMAIN, SERVICE_TURN_ON,
-                       {ATTR_ENTITY_ID: speed.entity_id, ATTR_PERCENTAGE: target}, role=CONF_POWER)
-        else:
-            self._set_power(True)
-        self._write_speed(target)
-
-    @callback
-    def _set_speed(self, value: float) -> None:
-        speed = self.fan.speed
-        assert speed is not None
-        target = homekit_to_speed(speed, value)
-        if target is None:
-            self._set_power(False)
-            return
-        self._write_speed(target)
-
-    @callback
-    def _write_speed(self, target: float | str) -> None:
-        """Write one speed level to whichever entity carries the speed."""
-        speed = self.fan.speed
-        assert speed is not None
-        if speed.domain == FAN_DOMAIN:
-            self._call(
-                FAN_DOMAIN, SERVICE_SET_PERCENTAGE,
-                {ATTR_ENTITY_ID: speed.entity_id, ATTR_PERCENTAGE: target},
-                role=CONF_SPEED,
-            )
-        elif speed.domain in NUMBER_DOMAINS:
-            self._call(speed.domain, "set_value", {ATTR_ENTITY_ID: speed.entity_id, "value": target}, role=CONF_SPEED)
-        else:
-            self._call("select", "select_option", {ATTR_ENTITY_ID: speed.entity_id, "option": target}, role=CONF_SPEED)
-
-    @callback
-    def _set_direction(self, value: int) -> None:
-        assert self.fan.direction is not None
-        self._direction_pending = int(value)
-        self._direction_attempted = None
-        self._direction_timed_out = False
-        self._cancel_direction_timer()
-        self._set_direction_fault(False)
-        self._push(self.char_direction, int(value), "HomeKit direction choice")
-        self._sync_direction()
-
-    @callback
-    def _set_oscillate(self, value: int) -> None:
-        oscillate = self.fan.oscillate
-        assert oscillate is not None
-        self._write_oscillate(oscillate, value)
-
-    @callback
-    def _set_fan_chars(self, values: dict[str, Any]) -> None:
-        """One batch of Fanv2 writes from a controller."""
-        self._record_write(self.serv_fan, values)
-        fan = self.fan
-        if CHAR_ACTIVE in values:
-            if values[CHAR_ACTIVE]:
-                # A native fan starts at this percentage in one command.
-                # Separate settings wait for the observed power-on.
-                speed_is_power = (
-                    fan.speed is not None
-                    and fan.speed.domain == FAN_DOMAIN
-                    and fan.speed.entity_id == fan.power_entity_id
-                )
-                if speed_is_power and CHAR_ROTATION_SPEED in values:
-                    target = homekit_to_speed(fan.speed, values[CHAR_ROTATION_SPEED])
-                    if target is not None:
-                        self._set_power_off_requested(False)
-                        self._call(FAN_DOMAIN, SERVICE_TURN_ON,
-                                   {ATTR_ENTITY_ID: fan.power_entity_id, ATTR_PERCENTAGE: target}, role=CONF_POWER)
-                else:
-                    self._set_power(True)
-            else:
-                # Off wins; applying the other values would turn it back on.
-                self._set_power(False)
-                if CHAR_ROTATION_DIRECTION in values and fan.direction:
-                    self._set_direction(values[CHAR_ROTATION_DIRECTION])
-                return
-
-        if CHAR_SWING_MODE in values and fan.oscillate:
-            self._set_oscillate(values[CHAR_SWING_MODE])
-        if CHAR_ROTATION_DIRECTION in values and fan.direction:
-            self._set_direction(values[CHAR_ROTATION_DIRECTION])
-        # Speed last, so the fan ends at the speed asked for.
-        if CHAR_ROTATION_SPEED in values and fan.speed:
-            self._set_speed(values[CHAR_ROTATION_SPEED])
-        if CHAR_TARGET_FAN_STATE in values and fan.mode:
-            self._set_target_fan_state(values[CHAR_TARGET_FAN_STATE])
-
-    @callback
-    def _set_target_fan_state(self, value: int) -> None:
-        mode = self.fan.mode
-        assert mode is not None
-        target = {ATTR_ENTITY_ID: mode.entity_id}
-        option = mode.auto if value == TARGET_AUTO else mode.manual
-        if option is None:
-            # A fan without a manual preset: leave auto by re-asserting the
-            # current speed, which drops the preset.
-            state = self.hass.states.get(mode.entity_id)
-            percentage = (state.attributes.get(ATTR_PERCENTAGE) if state else None) or 50
-            self._call(FAN_DOMAIN, SERVICE_SET_PERCENTAGE, {**target, ATTR_PERCENTAGE: percentage}, role=CONF_MODE)
-        elif mode.domain == FAN_DOMAIN:
-            self._call(FAN_DOMAIN, SERVICE_SET_PRESET_MODE, {**target, ATTR_PRESET_MODE: option}, role=CONF_MODE)
-        elif mode.domain in ("switch", "input_boolean"):
-            self._call(mode.domain, SERVICE_TURN_ON if option == STATE_ON else SERVICE_TURN_OFF, target, role=CONF_MODE)
-        else:
-            self._call("select", "select_option", {**target, "option": option}, role=CONF_MODE)
-
-    @callback
-    def _set_light_chars(self, values: dict[str, Any]) -> None:
-        """One batch of Lightbulb writes from a controller."""
-        assert self.fan.light_entity_id and self.serv_light is not None
-        self._record_write(self.serv_light, values)
-        data: dict[str, Any] = {ATTR_ENTITY_ID: self.fan.light_entity_id}
-        service = SERVICE_TURN_ON
-        if CHAR_ON in values and not values[CHAR_ON]:
-            service = SERVICE_TURN_OFF
-        if CHAR_BRIGHTNESS in values:
-            if values[CHAR_BRIGHTNESS] == 0:
-                service = SERVICE_TURN_OFF
-            else:
-                data[ATTR_BRIGHTNESS_PCT] = values[CHAR_BRIGHTNESS]
-        if service == SERVICE_TURN_OFF:
-            data = {ATTR_ENTITY_ID: self.fan.light_entity_id}
-        self._call(LIGHT_DOMAIN, service, data, role=CONF_LIGHT)

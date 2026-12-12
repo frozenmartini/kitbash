@@ -1,7 +1,7 @@
 """Pure description of what Kitbash publishes to HomeKit.
 
 No Home Assistant or HAP-python imports: everything here is data and validation,
-pinned by ``tests/test_model.py`` with the stdlib alone. The HAP side
+pinned by its tests with the stdlib alone. The HAP side
 (``hap.py``) turns these models into services; the config flow builds them from
 user input.
 """
@@ -11,15 +11,40 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any
 
 from .controls import SCALAR_DOMAINS
+
+from .control import (
+    celsius_to_unit,
+    FAN_DOMAIN,
+    INPUT_NUMBER_DOMAIN,
+    level_to_percentage,
+    NUMBER_DOMAIN,
+    NUMBER_DOMAINS,
+    number_levels,
+    oscillate_chosen,
+    oscillate_from_flag,
+    oscillate_to_flag,
+    percentage_to_level,
+    percentage_to_speed,
+    SELECT_DOMAIN,
+    speed_levels,
+    speed_to_percentage,
+    temperature_to_celsius,
+    _trim,
+)
 
 from .const import (
     MAX_NAME_LENGTH,
     MAX_NAMED_SPEEDS,
     MAX_PORT,
 )
+
+# Old names of the fan mappers, kept so no caller changes (aliases, not copies).
+speed_to_homekit = speed_to_percentage
+homekit_to_speed = percentage_to_speed
+oscillate_to_homekit = oscillate_to_flag
+oscillate_from_homekit = oscillate_from_flag
 
 SWITCH_DOMAIN = "switch"
 INPUT_BOOLEAN_DOMAIN = "input_boolean"
@@ -57,32 +82,6 @@ def cleanup_name(name: str | None, fallback: str = "Kitbash") -> str:
     return cleaned or fallback
 
 
-def unique_names(names: Iterable[str]) -> list[str]:
-    """Make labels distinct in order: 'Outlet', 'Outlet' -> 'Outlet', 'Outlet 2'."""
-    seen: dict[str, int] = {}
-    result: list[str] = []
-    for name in names:
-        key = name.casefold()
-        count = seen.get(key, 0) + 1
-        seen[key] = count
-        if count == 1:
-            result.append(name)
-            continue
-        candidate = f"{name} {count}"
-        while candidate.casefold() in seen:
-            count += 1
-            candidate = f"{name} {count}"
-        seen[candidate.casefold()] = 1
-        result.append(candidate[:MAX_NAME_LENGTH])
-    return result
-
-
-def default_label(entity_id: str) -> str:
-    """Readable fallback from an entity id: switch.strip_outlet_2 -> 'Strip Outlet 2'."""
-    object_id = entity_id.split(".", 1)[-1]
-    return " ".join(part.capitalize() for part in object_id.split("_") if part)
-
-
 # --- Ports ---------------------------------------------------------------------
 def find_free_port(
     start: int,
@@ -110,7 +109,6 @@ FAN_OSCILLATE = 2
 FAN_DIRECTION = 4
 FAN_PRESET_MODE = 8
 
-FAN_DOMAIN = "fan"
 LIGHT_DOMAIN = "light"
 
 
@@ -125,22 +123,17 @@ class FanInfo:
 
 @dataclass(frozen=True)
 class LightInfo:
-    """What the source light entity can do."""
+    """What the source light entity can do: whether it dims, and its ``supported_color_modes`` and
+    its own kelvin range, ``None`` when it gives none. The Fan and the Lock read ``brightness`` only."""
 
     brightness: bool = False
+    modes: tuple[str, ...] = ()
+    min_kelvin: float | None = None
+    max_kelvin: float | None = None
 
 
 def _domain_of(entity_id: str) -> str:
     return entity_id.split(".", 1)[0] if "." in entity_id else ""
-
-
-def _trim(value: float | str) -> str:
-    """A level as a label: 3.0 -> "3", 2.5 -> "2.5"."""
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    return str(int(number)) if number == int(number) else str(number)
 
 
 def _clean_optional(value: str | None) -> str | None:
@@ -156,17 +149,14 @@ def _clean_optional(value: str | None) -> str | None:
 # ``switch``/``number``/``select`` entities are raw features (as works_with_alexa
 # exposes them). Everything here is pure so the mapping is pinned by tests.
 
-NUMBER_DOMAIN = "number"
-INPUT_NUMBER_DOMAIN = "input_number"
-# Both carry min/max/step as attributes and take ``set_value`` with a ``value``
-# in their own domain, so anything that only needs a settable number takes
-# either. An input_number is how a setpoint gets tested without a device.
-NUMBER_DOMAINS = (NUMBER_DOMAIN, INPUT_NUMBER_DOMAIN)
-SELECT_DOMAIN = "select"
 OSCILLATE_DOMAINS = (FAN_DOMAIN, *TOGGLE_DOMAINS)
 SENSOR_DOMAIN = "sensor"
 # Anything that can stand in for a thermometer: a real sensor, or an
 # input_number helper standing in for one while a shape is being tested.
+# 9.35 wants a reading, not a particular kind of entity. `number` joined the
+# other two on 2026-09-14, the same way `barebones.READING_DOMAINS` did and for
+# the same reason: a template `number` is how a dummy value is exposed here, and
+# the standalone HeaterCooler (removed 2026-11-07) could not be built without a temperature source.
 TEMPERATURE_DOMAINS = (SENSOR_DOMAIN, *SCALAR_DOMAINS)
 
 
@@ -240,19 +230,19 @@ class SpeedSource:
 
 @dataclass(frozen=True)
 class DirectionSource:
-    """Where RotationDirection comes from. HAP: 0 = clockwise, 1 = counter-clockwise.
+    """Where RotationDirection comes from, mapped as On and Off (owner, 2026-11-10).
 
-    fan: its ``direction`` attribute, forward = clockwise.
-    select: its first option = clockwise, its second = counter-clockwise.
-    switch: off = clockwise, on = counter-clockwise.
-    ``reversed`` swaps the two, for when the Home app's arrow shows the
-    opposite of what the blades do.
+    On is the Home app's lit Direction button (RotationDirection 0), Off the unlit one (1).
+    fan: its ``direction`` attribute, forward = On.
+    select: its first option = Off, its second = On.
+    switch or helper: on = On, off = Off.
+    ``reversed`` swaps the two.
     """
 
     entity_id: str
     domain: str
     reversed: bool = False
-    options: tuple[str, str] | None = None  # select only: (clockwise, counter) before reversal
+    options: tuple[str, str] | None = None  # select only: (Off, On) before reversal
 
 
 @dataclass(frozen=True)
@@ -336,159 +326,6 @@ class AssembledFan:
         return cleanup_name(f"{self.name} Temperature")[:MAX_NAME_LENGTH]
 
 
-# --- level <-> percentage, Home Assistant's fan convention ---------------------------------
-def level_to_percentage(count: int, index: int) -> int:
-    """Level ``index`` (0-based) of ``count`` levels as a percentage, HA style.
-
-    Never 0: with more than 100 levels the lowest would floor to 0, which
-    HomeKit reads as off.
-    """
-    return max(1, ((index + 1) * 100) // count)
-
-
-# Half a percent of tolerance on the band edge. The Home app does not need it --
-# measured 2026-09-13 across four accessories, it sends the exact detent
-# (8.333333333333334, 16.666666666666668, 66.66666666666667) and never rounds --
-# but a controller that sent 67 for the middle of three would otherwise land a
-# level too high, and no exact detent can be mis-assigned by half a percent.
-# Sources with more levels than percentages are already on a one-percent slider,
-# where the same tolerance would just bias every value upward, so they get none.
-def _slop(count: int) -> float:
-    return 0.5 if count <= 100 else 0.0
-
-
-def percentage_to_level(count: int, percentage: float) -> int:
-    """Percentage -> level index (0-based), HA style: 1-25 low, 26-50 medium…
-
-    The band edges are exact (100/3 = 33.33…), not the floored percentage
-    ``level_to_percentage`` publishes, so rounding at either end stays inside
-    the level it came from. They are clamped to 1 the same way, so on a source
-    with more levels than percentages 1% still means the lowest speed.
-    """
-    slop = _slop(count)
-    for index in range(count):
-        if percentage <= max(1.0, (index + 1) * 100 / count) + slop:
-            return index
-    return count - 1
-
-
-def number_levels(info: NumberInfo) -> tuple[float, ...]:
-    """The speeds a number entity offers above off.
-
-    A range starting at 0 treats 0 as off; the first level is one step up.
-    A range starting above 0 (1..256) has no off value: the lowest is level 1.
-    """
-    step = info.step if info.step > 0 else 1.0
-    low = info.minimum if info.minimum > 0 else step
-    if info.maximum < low:
-        return (low,)
-    count = int(round((info.maximum - low) / step)) + 1
-    return tuple(round(low + i * step, 10) for i in range(count))
-
-
-def speed_to_homekit(source: SpeedSource, raw: Any) -> float | None:
-    """HA value of the speed entity -> RotationSpeed percentage, or None to leave it.
-
-    ``raw`` is the fan's ``percentage`` attribute, the number's state, or the
-    select's state. Off/unknown/sentinel values return None so the stored
-    HomeKit speed survives an off period (HomeKit restores it on turn-on).
-    """
-    if raw is None:
-        return None
-    if source.domain == FAN_DOMAIN:
-        try:
-            pct = float(raw)
-        except (TypeError, ValueError):
-            return None
-        return pct if pct > 0 else None
-    if source.domain in NUMBER_DOMAINS:
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            return None
-        if value <= 0 or not source.levels:
-            return None
-        index = min(
-            range(len(source.levels)),
-            key=lambda i: abs(float(source.levels[i]) - value),
-        )
-    else:
-        if str(raw) not in source.levels:
-            return None
-        index = source.levels.index(str(raw))
-    return level_to_percentage(source.count, index)
-
-
-def homekit_to_speed(source: SpeedSource, value: float) -> float | str | None:
-    """RotationSpeed percentage written by HomeKit -> what to write to the speed entity.
-
-    None means "off" (0 was written); the caller turns the power off instead.
-    """
-    if value is None or value <= 0:
-        return None
-    if source.domain == FAN_DOMAIN:
-        # Passed through untouched: the controller sends the exact detent
-        # (66.66666666666667 for the middle of three, measured 2026-09-13) and
-        # the fan entity owns its own level maths -- a three-speed fan takes
-        # that value and reports 66 back. Snapping it here would second-guess a fan
-        # that already knows its own speeds.
-        return float(value)
-    if not source.levels:
-        return None
-    return source.levels[percentage_to_level(source.count, value)]
-
-
-def direction_to_homekit(source: DirectionSource, raw: Any) -> int | None:
-    """HA state/attribute of the direction part -> 0 clockwise / 1 counter, or None."""
-    if raw is None:
-        return None
-    if source.domain == FAN_DOMAIN:
-        value = {"forward": 0, "reverse": 1}.get(str(raw))
-    elif source.domain == SELECT_DOMAIN:
-        options = source.options or ()
-        value = options.index(raw) if raw in options else None
-    else:
-        value = {"off": 0, "on": 1}.get(str(raw))
-    if value is None:
-        return None
-    return value ^ 1 if source.reversed else value
-
-
-def direction_from_homekit(source: DirectionSource, value: int) -> str | bool:
-    """RotationDirection written by HomeKit -> what to write to the direction part.
-
-    fan: ``forward``/``reverse``; select: the option; switch: True for on.
-    """
-    counter = (int(value) == 1) != source.reversed
-    if source.domain == FAN_DOMAIN:
-        return "reverse" if counter else "forward"
-    if source.domain == SELECT_DOMAIN:
-        options = source.options or ("", "")
-        return options[1] if counter else options[0]
-    return counter
-
-
-# --- Temperature -----------------------------------------------------------------------
-def temperature_to_celsius(raw: Any, unit: str | None) -> float | None:
-    """A sensor's state and unit -> degrees Celsius for CurrentTemperature, or None.
-
-    Accepts °C, °F and K (Home Assistant's UnitOfTemperature); anything else is
-    taken as Celsius already. Non-numeric states (unknown, unavailable) give None.
-    """
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if value != value:  # NaN
-        return None
-    scale = (unit or "").strip().upper().replace("°", "")
-    if scale == "F":
-        value = (value - 32) * 5 / 9
-    elif scale == "K":
-        value = value - 273.15
-    return round(value, 1)
-
-
 # --- Building ------------------------------------------------------------------
 def _build_speed(
     entity_id: str | None, fan_info: FanInfo,
@@ -529,31 +366,6 @@ def _build_direction(
     if len(options) < 2:
         raise ModelError("direction_options", f"{entity_id} needs two options for the directions")
     return DirectionSource(entity_id, domain, bool(reversed_), (options[0], options[1]))
-
-
-def oscillate_to_homekit(source: OscillateSource, raw: Any) -> int | None:
-    """Read a source without treating missing or invalid values as off."""
-    if source.domain == FAN_DOMAIN:
-        return int(raw) if isinstance(raw, bool) else None
-    if source.domain in NUMBER_DOMAINS:
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            return None
-        if not float(source.off) <= value <= float(source.on):
-            return None
-        return int(value > float(source.off))
-    if source.domain == SELECT_DOMAIN:
-        return int(raw != source.off) if raw in source.options else None
-    return {"off": 0, "on": 1}.get(raw) if isinstance(raw, str) else None
-
-
-def oscillate_from_homekit(source: OscillateSource, value: int) -> float | str | bool:
-    """Return the source value that enables or disables oscillation."""
-    on = value == 1
-    if source.domain in (*NUMBER_DOMAINS, SELECT_DOMAIN):
-        return source.on if on else source.off
-    return on
 
 
 def _build_oscillate(
@@ -600,6 +412,9 @@ def _build_mode(
         return None
     domain = _domain_of(entity_id)
     if domain in (SWITCH_DOMAIN, INPUT_BOOLEAN_DOMAIN):
+        # Auto is On, unless the pair was picked the other way round (owner, 2026-11-04).
+        if (auto, manual) == ("off", "on"):
+            return ModeSource(entity_id, domain, "off", "on")
         return ModeSource(entity_id, domain, "on", "off")
     if domain not in (FAN_DOMAIN, *SCALAR_DOMAINS):
         raise ModelError("bad_mode_source", f"{entity_id} cannot provide a mode")
@@ -639,12 +454,14 @@ def build_assembled_fan(
     oscillate_number_info: NumberInfo | None = None,
     oscillate_select_info: SelectInfo | None = None,
     mode_options: tuple[str, ...] | None = None,
+    omit: Iterable[str] = (),
 ) -> AssembledFan:
     """Validate the parts and return the fan to publish.
 
     With a ``fan`` entity as power and no explicit speed/direction/oscillate/
     mode part, the fan's own features fill those in, so a plain fan entity
-    needs nothing else. ``mode_options`` are the presets or select options of
+    needs nothing else. ``omit`` names parts to leave off even so: "direction",
+    "oscillate". ``mode_options`` are the presets or select options of
     the mode entity when it is not the power fan (whose ``fan_info`` is used).
     ``named_speeds`` adds one Switch service per speed level; it needs a speed
     part with few enough levels to be worth naming.
@@ -673,11 +490,12 @@ def build_assembled_fan(
     speed_entity_id = _clean_optional(speed_entity_id)
     if speed_entity_id is None and power_is_fan and features & FAN_SET_SPEED:
         speed_entity_id = power_entity_id
-    direction_entity_id = _clean_optional(direction_entity_id)
-    if direction_entity_id is None and power_is_fan and features & FAN_DIRECTION:
+    omit = frozenset(omit)
+    direction_entity_id = None if "direction" in omit else _clean_optional(direction_entity_id)
+    if direction_entity_id is None and power_is_fan and features & FAN_DIRECTION and "direction" not in omit:
         direction_entity_id = power_entity_id
-    oscillate_entity_id = _clean_optional(oscillate_entity_id)
-    if oscillate_entity_id is None and power_is_fan and features & FAN_OSCILLATE:
+    oscillate_entity_id = None if "oscillate" in omit else _clean_optional(oscillate_entity_id)
+    if oscillate_entity_id is None and power_is_fan and features & FAN_OSCILLATE and "oscillate" not in omit:
         oscillate_entity_id = power_entity_id
     mode_entity_id = _clean_optional(mode_entity_id)
     if mode_entity_id is None and power_is_fan and features & FAN_PRESET_MODE:
@@ -710,3 +528,10 @@ def build_assembled_fan(
         temperature_entity_id=temperature_entity_id,
         named_speeds=named_speeds,
     )
+
+
+def on_grid(value: float, low: float, high: float, step: float) -> float:
+    """The nearest position of a grid counted from `low`, inside the range. The Home app's grid starts
+    at minValue; pyhap snaps a write to multiples of minStep from 0 instead (measured 2026-11-05)."""
+    steps = round((float(value) - low) / step)
+    return round(min(max(low + steps * step, low), high), 10)

@@ -1,11 +1,15 @@
 {
   "domain": "kitbash",
   "name": "Kitbash",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@frozenmartini"
   ],
   "config_flow": true,
   "dependencies": [
+    "http",
     "network",
     "zeroconf"
   ],
@@ -18,7 +22,8 @@
     "pyhap"
   ],
   "requirements": [
-    "HAP-python>=5.0.0"
+    "HAP-python>=5.0.0",
+    "PyQRCode>=1.2.1"
   ],
-  "version": "0.1.1"
+  "version": "0.5.0"
 }
