@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from base64 import b64encode
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 import math
 import re
@@ -38,6 +39,7 @@ ICON_THERMOSTAT = "thermostat"
 ICON_OUTLET = "outlet"
 ICON_POWER_STRIP = "power_strip"
 ICON_SWITCH = "switch"
+ICON_KITBASH = "kitbash"  # page 1's Kitbash tile only
 # Shown size. 150 px fits two tiles side by side on a 360 px phone (owner, 2026-11-02).
 TILE_PX = 150
 
@@ -160,9 +162,23 @@ def _power(cx: float, cy: float, size: float, color: str) -> str:
     )
 
 
+# The brand icon, as vectors (``brand/icon.svg``, the drawing ``brand/icon.png`` is rendered from), so it stays sharp
+# at any size. Read at import, which HA runs off the loop. Its colours are upper case, so no dark swap touches them.
+_LOGO = (Path(__file__).parent / "brand" / "icon.svg").read_text(encoding="utf-8")
+
+
+def _kitbash(cx: float, cy: float, size: float, color: str) -> str:
+    """Kitbash's own icon on page 1's tile (owner, 2026-12-12): the whole logo, nested where a type's icon goes.
+    ``color`` is unused: the logo carries its own."""
+    w = 27 * size
+    return _ROOT.sub(f'<svg x="{cx - w / 2:g}" y="{cy - w / 2:g}" width="{w:g}" height="{w:g}" viewBox="0 0 1024 1024">',
+                     _LOGO.strip(), count=1)
+
+
 _ICONS = {ICON_FAN: (_fan, "#0a84ff", "#e5f1ff"), ICON_CEILING_FAN: (_ceiling_fan, "#0a84ff", "#e5f1ff"),
           ICON_LIGHT: (_light, "#ffb300", "#fff4d6"), ICON_OUTLET: (_outlet, "#f0c419", "#fbf1c4"),
-          ICON_POWER_STRIP: (_power_strip, "#f0c419", "#fbf1c4"), ICON_SWITCH: (_switch, "#f0c419", "#fbf1c4")}
+          ICON_POWER_STRIP: (_power_strip, "#f0c419", "#fbf1c4"), ICON_SWITCH: (_switch, "#f0c419", "#fbf1c4"),
+          ICON_KITBASH: (_kitbash, "", "#fff4d6")}
 # A type whose control (knob, slider, round button) carries another glyph and colour than its tile: the Outlet's power
 # symbol.
 _CONTROL_ICONS = {ICON_OUTLET: (_power, "#c9a400")}

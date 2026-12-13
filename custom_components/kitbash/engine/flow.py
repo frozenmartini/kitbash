@@ -865,7 +865,6 @@ class AddSteps:
                                  [{"value": eid, "label": _friendly_name(self.hass, eid)} for eid in among],
                                  dev_starts=dev_starts,
                                  power_among=[{"value": eid, "label": _friendly_name(self.hass, eid)} for eid in power])
-        name = self._add_device_name()
         suggested = {**(user_input or {}), **({MAIN_PICK: among[0]} if among else {})}
         if power:  # starts empty: a written value is picked, never guessed
             suggested.pop(POWER_PICK, None)
@@ -873,7 +872,7 @@ class AddSteps:
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), suggested),
             errors=errors,
-            description_placeholders=page_one_placeholders(self.hook_context(), first, name, no_type),
+            description_placeholders=page_one_placeholders(self.hook_context(), no_type),
             last_step=False,
         )
 

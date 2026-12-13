@@ -18,9 +18,7 @@ older HA has none and every field shows (``modern()`` False). A test patches the
 
 from __future__ import annotations
 
-from base64 import b64encode
 import math
-from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
@@ -46,6 +44,7 @@ from ..model import _trim
 from ..types import published_kinds
 from ..tiles import (
     GAP,
+    ICON_KITBASH,
     TILE_BOX,
     TILE_PX,
     VIEW_BOX,
@@ -59,6 +58,7 @@ from ..tiles import (
     small_tiles_height,
     strip_order,
     strip_window,
+    tile_svg,
 )
 from .registry import get, pictures, slot, types
 
@@ -73,15 +73,9 @@ except ImportError:  # an HA without it: the caller puts the same fields on the 
 
 # Page 1's Device type field.
 CONF_KIND = "kind"
-# Device type starts on Kitbash, which holds no device: the logo where the tile goes and both pickers grey until a
-# type is picked (owner, 2026-11-04).
+# Device type starts on Kitbash, which holds no device: a tile with the logo for its icon (owner, 2026-12-12) and both
+# pickers grey until a type is picked (owner, 2026-11-04).
 KIND_START = "kitbash"
-# The brand icon, as wide as a picture in a field's help. Read at import, which HA runs off the loop.
-KITBASH_LOGO = data_uri(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 256 256">'
-    '<image href="data:image/png;base64,'
-    + b64encode((Path(__file__).parent.parent / "brand" / "icon.png").read_bytes()).decode("ascii")
-    + '" width="256" height="256"/></svg>')
 # A picker's grey copy: shown in its place while the other picker holds a pick.
 LOCKED = "_locked"
 # Kitbash's own grey pickers and logo, shown while Device type is on Kitbash: ``start_device_locked``,
@@ -322,15 +316,14 @@ def page_one_fields(first: bool, used: list[str], user_input: dict[str, Any] | N
     return fields
 
 
-def page_one_placeholders(ctx: Any, first: bool, name: str, no_type: str | None = None) -> dict[str, str]:
-    """Page 1's placeholders: each type's tile (named ``name`` on the first page, the type's label after) and label,
-    and the logo. ``no_type``, the type whose main was not found, gives ``add_no_type``'s ``{type}``: its
-    ``MAIN.noun``."""
+def page_one_placeholders(ctx: Any, no_type: str | None = None) -> dict[str, str]:
+    """Page 1's placeholders: each type's tile, named by its label (owner, 2026-12-12), and label, and Kitbash's tile.
+    ``no_type``, the type whose main was not found, gives ``add_no_type``'s ``{type}``: its ``MAIN.noun``."""
     placeholders = {}
     for type_ in types():
-        placeholders[picture_key(type_.id)] = data_uri(pictures(type_.id).tile(ctx, name if first else type_.label))
+        placeholders[picture_key(type_.id)] = data_uri(pictures(type_.id).tile(ctx, type_.label))
         placeholders[type_key(type_.id)] = type_.label
-    placeholders[START + "_picture"] = KITBASH_LOGO
+    placeholders[START + "_picture"] = data_uri(tile_svg(ICON_KITBASH, "Kitbash", "On"))
     if no_type is not None:
         placeholders["type"] = get(no_type).parts.MAIN.noun
     return placeholders
