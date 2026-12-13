@@ -32,6 +32,8 @@ Give each outlet on a power strip its own button. Tap one to turn off the desk l
 
 On a supported heater, turn the dial in Auto to pick low, medium or high. Choose from five accessory types and combine up to 16 in one device.
 
+**Coming soon:** lock, shower valve and faucet.
+
 ## Kitbash vs HomeKit Bridge
 
 <center><div align="center">
@@ -116,7 +118,7 @@ On Home Assistant 2026.11 or later, you can install Kitbash from the built-in Ma
 - **HACS**, before Home Assistant 2026.11: open HACS, search for **Kitbash**, download it and restart Home Assistant.
 - **By hand:** copy `custom_components/kitbash/` into the `custom_components/` folder of your Home Assistant configuration and restart Home Assistant.
 
-See Install in the user guide.
+See [Install in the user guide](https://github.com/frozenmartini/kitbash/blob/main/docs/user_guide.md#install).
 
 </details>
 
