@@ -94,6 +94,9 @@ Open the pairing notification under the bell in Home Assistant. Scan the QR code
 
 Works with Alexa brings Alexa devices into Home Assistant. Use their supported entities to build a device for the Home app.
 
+- [Works with Alexa on GitHub](https://github.com/frozenmartini/works-with-alexa)
+- [Works with Alexa on the Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=works-with-alexa&category=integration)
+
 ## Install
 
 On Home Assistant 2026.11 or later, you can install Kitbash from the built-in Marketplace.
@@ -119,7 +122,7 @@ See Install in the user guide.
 
 ## Full guide
 
-Everything else is in the full user guide, in the `docs/` folder of this repository.
+Everything else is in the [full user guide](https://github.com/frozenmartini/kitbash/blob/main/docs/user_guide.md), in the [`docs/`](https://github.com/frozenmartini/kitbash/tree/main/docs) folder of this repository.
 
 ## License and trademarks
 
@@ -128,12 +131,12 @@ Kitbash's source code is licensed separately from its documentation and branding
 - The source code is licensed under the GNU General Public License, version 3 only
   (GPL-3.0-only).
 - This README and everything in
-  `brand/` and
-  `protected-assets/` are not
+  [`brand/`](https://github.com/frozenmartini/kitbash/tree/main/custom_components/kitbash/brand) and
+  [`protected-assets/`](https://github.com/frozenmartini/kitbash/tree/main/protected-assets) are not
   licensed under the GPL-3.0. The original project materials among them are Copyright © 2026
   frozenmartini. They may be displayed and copied as needed for normal use, installation,
   development and contribution to this project, but may not be reused as the documentation or
   branding of a derivative or independently distributed project without permission. See
-  NOTICE.md for details.
+  [NOTICE.md](NOTICE.md) for details.
 - Apple and HomeKit are trademarks of Apple Inc. Kitbash is not affiliated with, authorised by,
   or endorsed by Apple Inc.
