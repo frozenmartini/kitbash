@@ -146,7 +146,7 @@
           "oscillate_rule": "Line",
           "oscillate_gap": "Space",
           "oscillate": "Oscillate",
-          "oscillate_source": "\u00a0",
+          "oscillate_source": "\u200b",
           "oscillate_off": "◯ Off",
           "oscillate_on": "◉ On",
           "oscillate_detail_0": "Oscillate: what it maps to",
@@ -161,7 +161,7 @@
           "direction_rule": "Line",
           "direction_gap": "Space",
           "direction": "Direction",
-          "direction_source": "\u00a0",
+          "direction_source": "\u200b",
           "direction_off": "↺ Direction Off",
           "direction_on": "↻ Direction On",
           "direction_detail_0": "Direction: what it maps to",
@@ -176,7 +176,7 @@
           "fan_mode_rule": "Line",
           "fan_mode_gap": "Space",
           "fan_mode": "Manual / Auto",
-          "mode_source": "\u00a0",
+          "mode_source": "\u200b",
           "mode_auto": "Auto",
           "mode_manual": "Manual",
           "mode_detail_0": "Manual / Auto: what it maps to",
@@ -203,19 +203,19 @@
           "target_temperature": "Target temperature",
           "current_temperature": "Current temperature",
           "brightness": "Brightness",
-          "brightness_source": "\u00a0",
+          "brightness_source": "\u200b",
           "brightness_line": "Brightness: what it maps to",
           "hue_rule": "Line",
           "hue": "Hue",
-          "hue_source": "\u00a0",
+          "hue_source": "\u200b",
           "hue_line": "Hue: what it maps to",
           "saturation_rule": "Line",
           "saturation": "Saturation",
-          "saturation_source": "\u00a0",
+          "saturation_source": "\u200b",
           "saturation_line": "Saturation: what it maps to",
           "color_temperature_rule": "Line",
           "color_temperature": "Color temperature",
-          "color_temperature_source": "\u00a0",
+          "color_temperature_source": "\u200b",
           "color_temperature_line": "Color temperature: what it maps to",
           "outlet_0": "{outlet_0_label}",
           "outlet_1": "{outlet_1_label}",
@@ -309,7 +309,7 @@
           "remove_box": {
             "name": "Remove",
             "data": {
-              "remove": "\u00a0"
+              "remove": "\u200b"
             },
             "data_description": {
               "remove": "{remove_help}"
@@ -362,7 +362,7 @@
           "remove_box": {
             "name": "Remove",
             "data": {
-              "remove": "\u00a0"
+              "remove": "\u200b"
             },
             "data_description": {
               "remove": "{remove_help}"
@@ -620,7 +620,7 @@
           "oscillate_rule": "Line",
           "oscillate_gap": "Space",
           "oscillate": "Oscillate",
-          "oscillate_source": "\u00a0",
+          "oscillate_source": "\u200b",
           "oscillate_off": "◯ Off",
           "oscillate_on": "◉ On",
           "oscillate_detail_0": "Oscillate: what it maps to",
@@ -635,7 +635,7 @@
           "direction_rule": "Line",
           "direction_gap": "Space",
           "direction": "Direction",
-          "direction_source": "\u00a0",
+          "direction_source": "\u200b",
           "direction_off": "↺ Direction Off",
           "direction_on": "↻ Direction On",
           "direction_detail_0": "Direction: what it maps to",
@@ -650,7 +650,7 @@
           "fan_mode_rule": "Line",
           "fan_mode_gap": "Space",
           "fan_mode": "Manual / Auto",
-          "mode_source": "\u00a0",
+          "mode_source": "\u200b",
           "mode_auto": "Auto",
           "mode_manual": "Manual",
           "mode_detail_0": "Manual / Auto: what it maps to",
@@ -677,19 +677,19 @@
           "target_temperature": "Target temperature",
           "current_temperature": "Current temperature",
           "brightness": "Brightness",
-          "brightness_source": "\u00a0",
+          "brightness_source": "\u200b",
           "brightness_line": "Brightness: what it maps to",
           "hue_rule": "Line",
           "hue": "Hue",
-          "hue_source": "\u00a0",
+          "hue_source": "\u200b",
           "hue_line": "Hue: what it maps to",
           "saturation_rule": "Line",
           "saturation": "Saturation",
-          "saturation_source": "\u00a0",
+          "saturation_source": "\u200b",
           "saturation_line": "Saturation: what it maps to",
           "color_temperature_rule": "Line",
           "color_temperature": "Color temperature",
-          "color_temperature_source": "\u00a0",
+          "color_temperature_source": "\u200b",
           "color_temperature_line": "Color temperature: what it maps to",
           "outlet_0": "{outlet_0_label}",
           "outlet_1": "{outlet_1_label}",
@@ -783,7 +783,7 @@
           "remove_box": {
             "name": "Remove",
             "data": {
-              "remove": "\u00a0"
+              "remove": "\u200b"
             },
             "data_description": {
               "remove": "{remove_help}"
@@ -836,7 +836,7 @@
           "remove_box": {
             "name": "Remove",
             "data": {
-              "remove": "\u00a0"
+              "remove": "\u200b"
             },
             "data_description": {
               "remove": "{remove_help}"

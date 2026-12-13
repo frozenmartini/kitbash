@@ -133,7 +133,7 @@ ROW_SLOTS = MAX_ACCESSORIES
 # The engine's own last field on every page of an accessory; a type never sees it.
 REMOVE = "remove"
 # Its box (owner, 2026-11-14): a section headed "Remove", apart from the type's switches, closed until opened; the
-# switch's label is blank ("\u00a0") and its help, which HA draws under the label beside the switch, is the words in
+# switch's label is blank ("\u200b") and its help, which HA draws under the label beside the switch, is the words in
 # HA's error red. strings.json can hold no HTML (hassfest), so the help is the placeholder ``REMOVE_HELP``, filled
 # here. Where HA has no sections, the switch is on the page unnested, labelled "Remove this accessory"
 # (``data.remove``).
