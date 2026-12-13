@@ -2,9 +2,9 @@
 
 ## GPL-Licensed Materials
 
-Everything in this repository is licensed under the GNU General Public License, version 3 only
-(GPL-3.0-only), except the materials listed below. See [`LICENSE`](LICENSE) for the applicable
-terms.
+Everything in this repository, including all source code and everything under `docs/`, is licensed
+under the GNU General Public License, version 3 only (GPL-3.0-only), except the materials listed
+below. See [`LICENSE`](LICENSE) for the applicable terms.
 
 ## Protected Documentation and Branding
 

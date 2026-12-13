@@ -3,187 +3,137 @@ Copyright © 2026 frozenmartini.
 This README is not licensed under the GPL-3.0.
 See NOTICE.md for permitted uses.
 -->
+<center><div align="center">
+  <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/custom_components/kitbash/brand/icon@2x.png" width="96" alt="Kitbash icon: a jigsaw piece">
 
 # Kitbash
 
-A Home Assistant custom integration that assembles entities from any
-integration into whole HomeKit devices.
+**Mix and match Home Assistant entities into one HomeKit device.**
 
-Home Assistant's own HomeKit bridge maps one entity to one accessory. Kitbash
-builds one **device** from several entities instead: a ceiling fan's motor and
-light become one tile in the Home app, and a set of smart plugs become one power
-strip. Each device runs on Kitbash's own HAP-python driver and pairs with the
-Home app on its own, with its own code.
+[![Installs](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json&query=%24.kitbash.total&label=Installs&color=18BCF2&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTEwIDNoNHY3aDRsLTYgNy02LTdoNHpNNCAxOWgxNnYySDR6Ii8%2BPC9zdmc%2B)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=kitbash&category=integration)
+[![Home Assistant 2026.9 or later](https://img.shields.io/badge/HA-2026.9%2B-18BCF2?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue)](https://github.com/frozenmartini/kitbash/blob/main/LICENSE)
 
-Entities can come from anywhere. A `number`, `input_number`, `select`,
-`switch` or `input_boolean` can stand in for a native fan speed, direction,
-oscillation or mode (the form lists what each part accepts), with the values you
-pick in the form.
+</div></center>
 
-<p align="center">
+## Here's what you can kitbash
+
+<center><div align="center">
+
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/ceiling-fan-dark.png">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/ceiling-fan-light.png" width="440" alt="A Kitbash ceiling fan as the Home app draws it: a tile for the whole device, a small tile for the fan and one for the light, and the opened view with a fan speed slider and a light brightness slider">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-light.svg" width="100%" alt="Four devices in the Home app, animated as a stack of cards: a ceiling fan with its light, a thermostat with a switch and a fan, a power strip with a button per outlet, and a heater whose dial picks a level">
   </picture>
-</p>
+</div></center>
 
-## Words used here
+Kitbash brings related Home Assistant entities together on one tile in the Home app. A single setup code pairs the whole device, including all its accessories.
 
-A **device** is one pairing with the Home app: one code, one tile. An
-**accessory** is a thing inside a device: a Fan, a Light, a Thermostat, an
-Outlet or a Switch. A device holds up to 16 accessories.
+Give each outlet on a power strip its own button. Tap one to turn off the desk lamp while the speaker stays on.
 
-## What you can build
+On a supported heater, turn the dial in Auto to pick low, medium or high. Choose from five accessory types and combine up to 16 in one device.
 
-| Type | Filled from | The Home app shows |
-|---|---|---|
-| Fan | A `fan` entity, or a `switch` or `input_boolean` as the power, with an optional speed, oscillation, direction and Manual / Auto | A speed slider (always a percentage), a Direction button, and on the settings page Manual / Auto and Oscillate |
-| Light | A `light` entity, or a `switch` or `input_boolean` as the power with up to four `number` or `input_number` entities for brightness, hue, saturation and color temperature | An on/off knob that is a slider where the light dims, with hue, saturation and color temperature where the light or your numbers provide them |
-| Thermostat | A `climate` entity, or a mode `select` with numbers and a temperature sensor, or a power `switch` with a target `number` | The dial, the current reading (orange while heating, blue while cooling), and a mode menu of the modes you filled: Off, Heat, Cool and Auto |
-| Outlet | One `switch` or `input_boolean` per outlet | A power button per outlet in the opened view (round when an Outlet comes first in the device); the Home app sorts outlets by name |
-| Switch | One `switch` or `input_boolean` per switch | A flip switch (round when an Outlet comes first in the device) |
+## Kitbash vs HomeKit Bridge
 
-Pick the device and Kitbash fills each part it can find by name or feature, and
-the form lists every entity that could fill the rest. A part you leave off is not
-drawn in the Home app. A Thermostat needs at least a Heat or a Cool mode.
+<center><div align="center">
 
-### A device of several accessories
-
-Add another accessory to the same device, up to 16. A ceiling fan is
-a Fan and a Light. The Home app shows one tile for the device, a count such as
-"All On" or "2 On" on it, and the accessories as small tiles and as controls in
-the opened view, the primary (the first one you add) first.
-
-<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/thermostat-dark.png">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/thermostat-light.png" width="440" alt="A Kitbash Thermostat as the Home app draws it: the tile with the reading and the opened view with the dial and its mode menu">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-light.svg" width="100%" alt="A BedJet's modes, animated: Heat is picked in Home Assistant and both Home app pages show Heat; Dry is picked and Kitbash shows Auto, while the HomeKit Bridge stays on Heat with no mode for Dry; Fan only is picked and both show Cool">
   </picture>
-</p>
+</div></center>
 
-Outlets and Switches work the same way. Several Outlets in one device make a
-power strip, one row on the summary page. A Switch is shown as an Outlet when
-the device holds two or more accessories and every one is a Switch or an Outlet.
-Otherwise it is shown as a Switch.
+The HomeKit Bridge leaves out Dry on this BedJet. With Kitbash, assign Dry to Auto and all four modes work in the Home app. Both integrations can run side by side.
 
-<p align="center">
+<center><div align="center">
+
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/outlet-strip-dark.png">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/outlet-strip-light.png" width="440" alt="Three Kitbash Outlets as one power strip in the Home app: the tile with the power strip icon and the opened view with a round power button per outlet">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-light.svg" width="100%" alt="A fan in the Home app, animated: with Kitbash one tap on the Direction button turns Oscillate on; with the HomeKit Bridge it takes two taps, the gear and then the Oscillate switch on the settings page">
   </picture>
-</p>
+</div></center>
 
-## Requirements
+Set this fan's Direction button to control oscillation, and one tap on the tile starts it swinging. With the bridge, tap the gear first, then Oscillate.
 
-- Home Assistant 2026.9 or later.
-- `HAP-python` 5.0.0 or later and `PyQRCode`, which Home Assistant installs
-  from the manifest.
-- The Home Assistant host must be reachable from your iPhone or home hub on the
-  local network. Each device listens on its own TCP port, starting at 21200,
-  and announces itself over mDNS.
+## How to kitbash a device
+
+<center><div align="center">
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-light.svg" width="100%" alt="The setup dialog, animated: the Device type list opens with Fan, Light, Thermostat, Outlet and Switch, and Fan is picked; the device Ceiling Fan is picked; the settings page shows the fan as the Home app will draw it and rings Manual and Auto, Oscillate and Direction; the summary shows the fan; its light is added and gets its own settings page; the summary ends as one ceiling fan with a fan slider and a light slider">
+  </picture>
+</div></center>
+
+Here's how to add a device in Home Assistant 2026.11.
+
+1. In **Settings**, open **Devices & services**, select **Add integration** and choose **Kitbash**.
+2. Pick a type and a device, then review **Accessory settings**.
+3. On **Your device**, add any other accessories and select **Save**.
+
+## Pair it with the Home app
+
+<center><div align="center">
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-light.svg" width="100%" alt="Pairing, animated: the pairing notification in Home Assistant with its QR code; a screenshot of it, where the phone offers Open in Home; the Home app's Fan card with Set Up; the Uncertified Accessory alert with Add Anyway; Setup Complete">
+  </picture>
+</div></center>
+
+Open the pairing notification under the bell in Home Assistant. Scan the QR code from another screen, or take a screenshot on your iPhone and tap **Open in Home** to start pairing.
+
+## Works with Alexa
+
+<center><div align="center">
+
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/alexa-fan-dark.png">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/alexa-fan-light.png" width="440" alt="The same Vornado fan in the Alexa app and in the Home app, joined through Works with Alexa">
+  </picture>
+</div></center>
+
+Works with Alexa brings Alexa devices into Home Assistant. Use their supported entities to build a device for the Home app.
 
 ## Install
 
-**HACS:** search for Kitbash, download it, and restart Home Assistant.
+On Home Assistant 2026.11 or later, you can install Kitbash from the built-in Marketplace.
 
-**Manual:** copy `custom_components/kitbash/` into your Home Assistant
-`config/custom_components/` folder and restart Home Assistant.
+<center><div align="center">
 
-## Add a device
+[![Open this repository in the Marketplace on your Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=kitbash&category=integration)
 
-1. Go to *Settings → Devices & services → Add integration → Kitbash*.
-2. Give the device a name, pick the **Device type**, and choose the Home
-   Assistant device it is built from (or pick one of its entities directly).
-3. Review the accessory's settings. Kitbash has filled what it could find; change
-   any of it, switch parts on or off, and press *Next*.
-4. The summary page shows the device as the Home app will draw it. Use
-   *Add another accessory* for more, then *Save*.
-5. A notification shows a QR code and the HomeKit setup code. In the Home app
-   choose *Add Accessory*, scan the code or choose *More options…*, pick the
-   device and enter the code.
+</div></center>
 
-## Changing a device
+1. Select the button above if you have My Home Assistant set up in your browser. You can also open **Settings**, choose **Marketplace** and search for **Kitbash**.
+2. Select **Install**.
+3. Restart Home Assistant.
 
-Use *Configure* on the device's entry. Its pairing is kept: the Home app
-follows the change at once, with no new code. Two changes cost you something in
-the Home app, and Configure says so before you save:
+<details><summary><ins>Other ways to install</ins></summary>
 
-- **A Thermostat's lowest or highest temperature.** The Home app does not redraw
-  a changed dial range. After saving, remove the device in the Home app and add
-  it again with its code (this loses its room and scenes).
-- **A Switch that changes between Switch and Outlet** (because the device gained
-  or lost another type of accessory). That control loses its scenes and its
-  Display As setting in the Home app. Its name is kept.
+- **HACS**, before Home Assistant 2026.11: open HACS, search for **Kitbash**, download it and restart Home Assistant.
+- **By hand:** copy `custom_components/kitbash/` into the `custom_components/` folder of your Home Assistant configuration and restart Home Assistant.
 
-Deleting the entry and adding it again makes a new device, paired from scratch.
+See Install in the user guide.
 
-## Limitations
+</details>
 
-- Kitbash creates no Home Assistant control entities. What you build is the
-  device in the Home app, plus two diagnostic entities per device: the *Last
-  HomeKit write* sensor and the *Report Log* switch.
-- Each device is paired separately. Kitbash does not run a bridge.
+## Full guide
 
-## Troubleshooting
-
-### Report Log
-
-If a device does not do what you expect, turn on its **Report Log** switch (on
-the device's page, under diagnostics), reproduce the problem, and turn it off.
-Kitbash writes everything that passed between the Home app and Home Assistant
-into one file under `config/custom_components/kitbash/reports/`: what the Home
-app read or changed, the calls Kitbash made for it, the state changes it passed
-back to HomeKit, and Kitbash's own warnings. The first line says which versions
-and which devices were running.
-
-The file is made to be attached to an issue. Names and entity ids are masked: the
-first character stays, every other character becomes `*` (an entity id keeps
-its domain, and underscores, dots and trailing digits stay, so
-`fan.living_room_fan` reads `fan.l*****_****_***`). The name of the device whose
-switch you turned on is written in the clear, the controller's address is
-always `xxx.xxx.xxx.xxx`, and pairing codes are never recorded.
-
-Turning the switch on starts a new file; a Home Assistant restart carries on in
-the same one, and a file over 8 MB continues in a second part. Kitbash never
-deletes a report. **A HACS update or reinstall replaces the integration's
-folder and deletes any report still in it**, so move a report out before
-updating if you want to keep it.
-
-### Dev mode
-
-For a full trace with nothing masked, add this to `configuration.yaml` and
-restart Home Assistant:
-
-```yaml
-kitbash:
-  dev_mode: true
-```
-
-A new file `kitbash-<date>-<time>.jsonl` is written at each Home Assistant
-start, under `config/kitbash/logs/`. It changes nothing about how your devices
-behave. It is not masked, so check it before you share it, and turn it off when
-you are done: the files are never rotated.
-
-## Upgrading from 0.1
-
-Version 0.1 had a Fan and a Ceiling fan as the only kinds, one entry each. Those
-entries do not load in 0.5. Delete each one in *Settings → Devices & services*,
-add the device again with the Fan type (and a Light for a ceiling fan), and pair
-it again in the Home app.
+Everything else is in the full user guide, in the `docs/` folder of this repository.
 
 ## License and trademarks
 
 Kitbash's source code is licensed separately from its documentation and branding.
 
-- The [source code is licensed under the GNU General Public License, version 3 only](LICENSE)
+- The source code is licensed under the GNU General Public License, version 3 only
   (GPL-3.0-only).
 - This README and everything in
-  [`brand/`](https://github.com/frozenmartini/kitbash/tree/main/custom_components/kitbash/brand) and
-  [`protected-assets/`](https://github.com/frozenmartini/kitbash/tree/main/protected-assets) are not
+  `brand/` and
+  `protected-assets/` are not
   licensed under the GPL-3.0. The original project materials among them are Copyright © 2026
   frozenmartini. They may be displayed and copied as needed for normal use, installation,
   development and contribution to this project, but may not be reused as the documentation or
   branding of a derivative or independently distributed project without permission. See
-  [NOTICE.md](NOTICE.md) for details.
+  NOTICE.md for details.
 - Apple and HomeKit are trademarks of Apple Inc. Kitbash is not affiliated with, authorised by,
   or endorsed by Apple Inc.
