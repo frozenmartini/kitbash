@@ -18,7 +18,7 @@ See NOTICE.md for permitted uses.
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#heres-what-you-can-kitbash"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Here's what you can kitbash
+### <ins>Here's what you can kitbash</ins>
 
 <center><div align="center">
 
@@ -44,7 +44,7 @@ Choose from five accessory types and combine up to 16 in one device.
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#kitbash-vs-homekit-bridge"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Kitbash vs HomeKit Bridge
+### <ins>Kitbash vs HomeKit Bridge</ins>
 
 <center><div align="center">
 
@@ -92,7 +92,7 @@ If your heater or fan has both a manual heat or speed level and an auto mode, yo
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#how-to-kitbash-a-device"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>How to kitbash a device
+### <ins>How to kitbash a device</ins>
 
 <center><div align="center">
 
@@ -116,7 +116,7 @@ Here's how to add a device in Home Assistant 2026.11.
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#pair-it-with-the-home-app"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Pair it with the Home app
+### <ins>Pair it with the Home app</ins>
 
 <center><div align="center">
 
@@ -136,7 +136,7 @@ Open the pairing notification under the bell in Home Assistant. Scan the QR code
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#works-with-alexa"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Works with Alexa
+### <ins>Works with Alexa</ins>
 
 <center><div align="center">
 
@@ -157,7 +157,7 @@ Works with Alexa brings Alexa devices into Home Assistant. Use their supported e
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#install"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Install
+### <ins>Install</ins>
 
 On Home Assistant 2026.11 or later, you can install Kitbash from the built-in Marketplace.
 
@@ -186,7 +186,7 @@ See [Install in the user guide](https://github.com/frozenmartini/kitbash/blob/ma
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#full-guide"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Full guide
+### <ins>Full guide</ins>
 
 Everything else is in the [full user guide](https://github.com/frozenmartini/kitbash/blob/main/docs/user_guide.md), in the [`docs/`](https://github.com/frozenmartini/kitbash/tree/main/docs) folder of this repository.
 
@@ -196,7 +196,7 @@ Everything else is in the [full user guide](https://github.com/frozenmartini/kit
 
 <br>
 
-## <a href="https://github.com/frozenmartini/kitbash#license-and-trademarks"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>License and trademarks
+### <ins>License and trademarks</ins>
 
 Kitbash's source code is licensed separately from its documentation and branding.
 
