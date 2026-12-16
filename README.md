@@ -10,19 +10,23 @@ See NOTICE.md for permitted uses.
 
 **Mix and match Home Assistant entities into one HomeKit device.**
 
-[![Installs](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json&query=%24.kitbash.total&label=Installs&color=18BCF2&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTEwIDNoNHY3aDRsLTYgNy02LTdoNHpNNCAxOWgxNnYySDR6Ii8%2BPC9zdmc%2B)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=kitbash&category=integration)
+[![Install](https://img.shields.io/github/downloads/frozenmartini/kitbash/latest/total?label=Install&color=18BCF2&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTEwIDNoNHY3aDRsLTYgNy02LTdoNHpNNCAxOWgxNnYySDR6Ii8%2BPC9zdmc%2B)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=kitbash&category=integration)
 [![Home Assistant 2026.9 or later](https://img.shields.io/badge/HA-2026.9%2B-18BCF2?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue)](https://github.com/frozenmartini/kitbash/blob/main/LICENSE)
 
 </div></center>
 
-## Here's what you can kitbash
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#heres-what-you-can-kitbash"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Here's what you can kitbash
 
 <center><div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-dark.svg">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-light.svg" width="100%" alt="Four devices in the Home app, animated as a stack of cards: a ceiling fan with its light, a thermostat with a switch and a fan, a power strip with a button per outlet, and a heater whose dial picks a level">
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/cards-light.svg" alt="Three devices in the Home app, animated as a stack of cards: a ceiling fan with its light, a thermostat with a switch and a fan, and a power strip with a button per outlet">
   </picture>
 </div></center>
 
@@ -30,39 +34,73 @@ Kitbash brings related Home Assistant entities together on one tile in the Home 
 
 Give each outlet on a power strip its own button. Tap one to turn off the desk lamp while the speaker stays on.
 
-On a supported heater, turn the dial in Auto to pick low, medium or high. Choose from five accessory types and combine up to 16 in one device.
+Choose from five accessory types and combine up to 16 in one device.
 
 **Coming soon:** lock, shower valve and faucet.
 
-## Kitbash vs HomeKit Bridge
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#kitbash-vs-homekit-bridge"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Kitbash vs HomeKit Bridge
 
 <center><div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-dark.svg">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-light.svg" width="100%" alt="A BedJet's modes, animated: Heat is picked in Home Assistant and both Home app pages show Heat; Dry is picked and Kitbash shows Auto, while the HomeKit Bridge stays on Heat with no mode for Dry; Fan only is picked and both show Cool">
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-bedjet-light.svg" alt="A BedJet's modes, animated: Heat is picked in Home Assistant and both Home app pages show Heat; Dry is picked and Kitbash shows Auto, while the HomeKit Bridge stays on Heat with no mode for Dry; Fan only is picked and both show Cool">
   </picture>
 </div></center>
 
 The HomeKit Bridge leaves out Dry on this BedJet. With Kitbash, assign Dry to Auto and all four modes work in the Home app. Both integrations can run side by side.
 
+<br>
+
 <center><div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-dark.svg">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-light.svg" width="100%" alt="A fan in the Home app, animated: with Kitbash one tap on the Direction button turns Oscillate on; with the HomeKit Bridge it takes two taps, the gear and then the Oscillate switch on the settings page">
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/vs-fan-light.svg" alt="A fan in the Home app, animated: with Kitbash one tap on the Direction button turns Oscillate on; with the HomeKit Bridge it takes two taps, the gear and then the Oscillate switch on the settings page">
   </picture>
 </div></center>
 
 Set this fan's Direction button to control oscillation, and one tap on the tile starts it swinging. With the bridge, tap the gear first, then Oscillate.
 
-## How to kitbash a device
+<br>
 
 <center><div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-dark.svg">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-light.svg" width="100%" alt="The setup dialog, animated: the Device type list opens with Fan, Light, Thermostat, Outlet and Switch, and Fan is picked; the device Ceiling Fan is picked; the settings page shows the fan as the Home app will draw it and rings Manual and Auto, Oscillate and Direction; the summary shows the fan; its light is added and gets its own settings page; the summary ends as one ceiling fan with a fan slider and a light slider">
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/heater-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/heater-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/heater-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/heater-light.svg" alt="A heater, animated: Kitbash's Home app page on the left, the heater's own app on the right. Eco mode in the app is Heat to 75 in Home; Power mode is Auto, and each power level, 1 to 3, moves the level knob in Home">
+  </picture>
+</div></center>
+
+If your heater or fan has both a manual heat or speed level and an auto mode, you can turn the unused Auto button in HomeKit into a knob.
+
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#how-to-kitbash-a-device"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>How to kitbash a device
+
+<center><div align="center">
+
+  <picture>
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/dialog-light.svg" alt="The setup dialog, animated: the Device type list opens with Fan, Light, Thermostat, Outlet and Switch, and Fan is picked; the device Ceiling Fan is picked; the settings page shows the fan as the Home app will draw it and rings Manual and Auto, Oscillate and Direction; the summary shows the fan; its light is added and gets its own settings page; the summary ends as one ceiling fan with a fan slider and a light slider">
   </picture>
 </div></center>
 
@@ -72,19 +110,33 @@ Here's how to add a device in Home Assistant 2026.11.
 2. Pick a type and a device, then review **Accessory settings**.
 3. On **Your device**, add any other accessories and select **Save**.
 
-## Pair it with the Home app
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#pair-it-with-the-home-app"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Pair it with the Home app
 
 <center><div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-dark.svg">
-    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-light.svg" width="100%" alt="Pairing, animated: the pairing notification in Home Assistant with its QR code; a screenshot of it, where the phone offers Open in Home; the Home app's Fan card with Set Up; the Uncertified Accessory alert with Add Anyway; Setup Complete">
+    <source media="(min-width:626px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-wide-dark.svg">
+    <source media="(min-width:626px)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-wide-light.svg">
+    <source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-dark.svg">
+    <img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/pairing-light.svg" alt="Pairing, animated: the pairing notification in Home Assistant with its QR code; a screenshot of it, where the phone offers Open in Home; the Home app's Fan card with Set Up; the Uncertified Accessory alert with Add Anyway; Setup Complete">
   </picture>
 </div></center>
 
 Open the pairing notification under the bell in Home Assistant. Scan the QR code from another screen, or take a screenshot on your iPhone and tap **Open in Home** to start pairing.
 
-## Works with Alexa
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#works-with-alexa"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Works with Alexa
 
 <center><div align="center">
 
@@ -99,7 +151,13 @@ Works with Alexa brings Alexa devices into Home Assistant. Use their supported e
 - [Works with Alexa on GitHub](https://github.com/frozenmartini/works-with-alexa)
 - [Works with Alexa on the Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&repository=works-with-alexa&category=integration)
 
-## Install
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#install"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Install
 
 On Home Assistant 2026.11 or later, you can install Kitbash from the built-in Marketplace.
 
@@ -122,11 +180,23 @@ See [Install in the user guide](https://github.com/frozenmartini/kitbash/blob/ma
 
 </details>
 
-## Full guide
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#full-guide"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>Full guide
 
 Everything else is in the [full user guide](https://github.com/frozenmartini/kitbash/blob/main/docs/user_guide.md), in the [`docs/`](https://github.com/frozenmartini/kitbash/tree/main/docs) folder of this repository.
 
-## License and trademarks
+<br>
+
+---
+
+<br>
+
+## <a href="https://github.com/frozenmartini/kitbash#license-and-trademarks"><picture><source media="(prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-dark.svg"><img src="https://raw.githubusercontent.com/frozenmartini/kitbash/main/protected-assets/link-light.svg" alt=""></picture></a>License and trademarks
 
 Kitbash's source code is licensed separately from its documentation and branding.
 
